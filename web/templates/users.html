@@ -1,0 +1,37 @@
+{% extends "layout.html" %}
+{% block crumb %}Home / User Management{% endblock %}
+{% block heading %}User Management{% endblock %}
+{% block content %}
+<div class="hd">
+  <span class="m">Kelola akun dan role pengguna. Setiap perubahan dicatat di audit log.</span>
+  <a class="btn" href="{{ url_for('user_new') }}">+ Add User</a>
+</div>
+<div class="bar">
+  <span class="b un">Total {{ s.total }}</span><span class="b up">Active {{ s.active }}</span><span class="b un">Inactive {{ s.inactive }}</span>
+</div>
+<div class="c">
+  <form method="get" class="bar" style="margin-bottom:12px">
+    <input class="in" name="q" value="{{ q }}" aria-label="Search users" placeholder="Search name or username" style="min-width:240px">
+    <select class="in" name="role" aria-label="Filter by role">
+      <option value="">All roles</option>
+      {% for r in roles %}<option value="{{ r }}" {{ 'selected' if role == r }}>{{ r|capitalize }}</option>{% endfor %}
+    </select>
+    <button class="btn2" type="submit">Filter</button>
+  </form>
+  <div class="sc"><table style="min-width:820px">
+    <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Account Status</th><th>Last Login</th><th>Created At</th><th>Actions</th></tr></thead>
+    <tbody>
+    {% for u in users %}
+    <tr>
+      <td>{{ u.full_name or '–' }}</td><td><b>{{ u.username }}</b></td><td>{{ u.role|capitalize }}</td>
+      <td>{% if u.is_active %}<span class="b up">Active</span>{% else %}<span class="b un">Inactive</span>{% endif %}
+          {% if u.locked %}<span class="b dn">Locked</span>{% endif %}</td>
+      <td>{{ u.last_login or '–' }}</td><td>{{ u.created or '–' }}</td>
+      <td><a class="lk" href="{{ url_for('user_edit', uid=u.id) }}">Edit</a></td>
+    </tr>
+    {% else %}
+    <tr><td colspan="7" class="m">Tidak ada pengguna yang cocok.</td></tr>
+    {% endfor %}
+    </tbody></table></div>
+</div>
+{% endblock %}

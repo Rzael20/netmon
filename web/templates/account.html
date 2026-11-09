@@ -1,0 +1,26 @@
+{% extends "layout.html" %}
+{% block crumb %}Home / Account{% endblock %}
+{% block heading %}Account{% endblock %}
+{% block content %}
+<div class="c">
+  <h2>Profil</h2>
+  <div class="cards">
+    <div><div class="k">Username</div>{{ user.username }}</div>
+    <div><div class="k">Nama</div>{{ user.full_name or '–' }}</div>
+    <div><div class="k">Role</div>{{ user.role|capitalize }}</div>
+  </div>
+</div>
+<div class="c">
+  <h2>Ganti Password</h2>
+  <form method="post">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <div class="fg">
+      <div><label for="cur">Password saat ini</label><input class="in" id="cur" name="current" type="password" autocomplete="current-password" required></div>
+      <div><label for="np">Password baru (minimal 12 karakter)</label><input class="in" id="np" name="password" type="password" autocomplete="new-password" required></div>
+      <div><label for="np2">Ulangi password baru</label><input class="in" id="np2" name="password2" type="password" autocomplete="new-password" required></div>
+    </div>
+    {% if error %}<div class="fe">{{ error }}</div>{% endif %}
+    <p><button class="btn" type="submit">Simpan Password</button></p>
+  </form>
+</div>
+{% endblock %}

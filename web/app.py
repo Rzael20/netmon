@@ -5,7 +5,9 @@ import logging
 import os
 import secrets
 import string
-from datetime import datetime, timedelta
+import re
+from datetime import datetime, time, timedelta, timezone
+from urllib.parse import urlencode
 from functools import wraps
 
 from argon2 import PasswordHasher
@@ -119,6 +121,153 @@ def dashboard():
 @login_required()
 def api_dashboard():
     return jsonify(db.dashboard_data())
+
+# ---------- pengguna, akun, audit ----------
+USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,50}$")
+ROLES = ["admin", "operator", "viewer"]
+MIN_PW = 12
+
+def check_password(pw, pw2):
+    if len(pw) < MIN_PW:
+        return f"Password minimal {MIN_PW} karakter."
+    if pw != pw2:
+        return "Kedua password tidak sama."
+    return None
+
+@app.route("/users")
+@login_required("admin")
+def users():
+    allu = db.list_users()
+    s = {"total": len(allu), "active": sum(1 for u in allu if u["is_active"])}
+    s["inactive"] = s["total"] - s["active"]
+    q = request.args.get("q", "").strip().lower()
+    role = request.args.get("role", "")
+    rows = [u for u in allu if (not role or u["role"] == role)
+            and (not q or q in (u["username"] + " " + (u["full_name"] or "")).lower())]
+    return render_template("users.html", user=g.user, active="users", users=rows,
+                           s=s, q=q, role=role, roles=ROLES)
+
+@app.route("/users/new", methods=["GET", "POST"])
+@login_required("admin")
+def user_new():
+    form, errors = {"role": "viewer", "is_active": "1"}, {}
+    if request.method == "POST":
+        form = request.form
+        username = form.get("username", "").strip()
+        full_name = form.get("full_name", "").strip() or None
+        role = form.get("role", "")
+        if not USERNAME_RE.match(username):
+            errors["username"] = "3–50 karakter: huruf, angka, titik, garis bawah, atau tanda hubung."
+        if full_name and len(full_name) > 100:
+            errors["full_name"] = "Maksimal 100 karakter."
+        if role not in ROLES:
+            errors["role"] = "Pilih role."
+        pe = check_password(form.get("password", ""), form.get("password2", ""))
+        if pe:
+            errors["password"] = pe
+        if not errors:
+            try:
+                uid = db.create_user(username, full_name, role, 1 if form.get("is_active") else 0,
+                                     ph.hash(form["password"]))
+            except db.DuplicateUser:
+                errors["username"] = "Username sudah dipakai."
+            else:
+                audit("user.create", "success", g.user, object_type="user", object_id=str(uid),
+                      details={"username": username, "role": role})
+                flash(f"Pengguna {username} dibuat.", "success")
+                return redirect(url_for("users"))
+    return render_template("user_form.html", user=g.user, active="users", form=form,
+                           errors=errors, roles=ROLES, mode="new", target=None, is_self=False)
+
+@app.route("/users/<int:uid>/edit", methods=["GET", "POST"])
+@login_required("admin")
+def user_edit(uid):
+    target = db.get_user(uid) or abort(404)
+    is_self = uid == g.user["id"]
+    form, errors = dict(target), {}
+    if request.method == "POST":
+        full_name = request.form.get("full_name", "").strip() or None
+        role = target["role"] if is_self else request.form.get("role", "")
+        active = target["is_active"] if is_self else (1 if request.form.get("is_active") else 0)
+        if full_name and len(full_name) > 100:
+            errors["full_name"] = "Maksimal 100 karakter."
+        if role not in ROLES:
+            errors["role"] = "Pilih role."
+        form = {"username": target["username"], "full_name": full_name or "",
+                "role": role, "is_active": active}
+        if not errors:
+            try:
+                changes = db.update_user(uid, full_name, role, active)
+            except db.LastAdmin:
+                errors["role"] = "Tidak bisa: ini satu-satunya Administrator aktif."
+            else:
+                if changes is None:
+                    abort(404)
+                audit("user.update", "success", g.user, object_type="user", object_id=str(uid),
+                      details={"username": target["username"], **changes})
+                flash(f"Pengguna {target['username']} diperbarui.", "success")
+                return redirect(url_for("users"))
+    return render_template("user_form.html", user=g.user, active="users", form=form,
+                           errors=errors, roles=ROLES, mode="edit", target=target, is_self=is_self)
+
+@app.route("/users/<int:uid>/reset-password", methods=["POST"])
+@login_required("admin")
+def user_reset(uid):
+    target = db.get_user(uid) or abort(404)
+    pe = check_password(request.form.get("password", ""), request.form.get("password2", ""))
+    if pe:
+        flash(pe, "error")
+        return redirect(url_for("user_edit", uid=uid))
+    db.set_password(uid, ph.hash(request.form["password"]))
+    audit("user.password_reset", "success", g.user, object_type="user", object_id=str(uid),
+          details={"username": target["username"]})
+    flash(f"Password {target['username']} direset dan akun dibuka kuncinya.", "success")
+    return redirect(url_for("users"))
+
+@app.route("/account", methods=["GET", "POST"])
+@login_required()
+def account():
+    error = None
+    if request.method == "POST":
+        if not verify(g.user["password_hash"], request.form.get("current", "")):
+            error = "Password saat ini salah."
+            audit("user.password_change", "failure", g.user, object_type="user",
+                  object_id=str(g.user["id"]), details={"reason": "wrong_current"})
+        else:
+            error = check_password(request.form.get("password", ""), request.form.get("password2", ""))
+            if not error:
+                db.set_password(g.user["id"], ph.hash(request.form["password"]))
+                audit("user.password_change", "success", g.user, object_type="user",
+                      object_id=str(g.user["id"]))
+                flash("Password berhasil diganti.", "success")
+                return redirect(url_for("account"))
+    return render_template("account.html", user=g.user, active="account", error=error)
+
+@app.route("/audit")
+@login_required("admin")
+def audit_log():
+    keys = ("user", "action", "result", "from", "to")
+    f = {k: request.args.get(k, "").strip() for k in keys}
+
+    def day(s):
+        try:
+            return datetime.strptime(s, "%Y-%m-%d").date()
+        except ValueError:
+            return None
+
+    def utc(d):  # awal hari WIB -> UTC
+        return datetime.combine(d, time.min, tzinfo=db.WIB).astimezone(timezone.utc).replace(tzinfo=None)
+
+    d1, d2 = day(f["from"]), day(f["to"])
+    result = f["result"] if f["result"] in ("success", "failure") else ""
+    page = max(request.args.get("page", 1, type=int), 1)
+    rows, total, actions = db.list_audit(
+        f["user"], f["action"], result,
+        utc(d1) if d1 else None, utc(d2 + timedelta(days=1)) if d2 else None, page, 50)
+    pages = max((total + 49) // 50, 1)
+    base_q = urlencode({k: v for k, v in f.items() if v})
+    return render_template("audit.html", user=g.user, active="audit", rows=rows, total=total,
+                           actions=actions, f=f, page=page, pages=pages, base_q=base_q)
 
 # ---------- pemeriksaan manual ----------
 def _int_list(v, limit=1000):

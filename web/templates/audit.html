@@ -1,0 +1,40 @@
+{% extends "layout.html" %}
+{% block crumb %}Home / Audit Log{% endblock %}
+{% block heading %}Audit Log{% endblock %}
+{% block content %}
+<div class="c">
+  <form method="get" class="bar" style="margin-bottom:12px">
+    <input class="in" name="user" value="{{ f.user }}" aria-label="Username" placeholder="Username">
+    <select class="in" name="action" aria-label="Aksi">
+      <option value="">Semua aksi</option>
+      {% for a in actions %}<option {{ 'selected' if f.action == a }}>{{ a }}</option>{% endfor %}
+    </select>
+    <select class="in" name="result" aria-label="Hasil">
+      <option value="">Semua hasil</option>
+      <option value="success" {{ 'selected' if f.result == 'success' }}>Success</option>
+      <option value="failure" {{ 'selected' if f.result == 'failure' }}>Failure</option>
+    </select>
+    <input class="in" type="date" name="from" value="{{ f['from'] }}" aria-label="Dari tanggal">
+    <input class="in" type="date" name="to" value="{{ f['to'] }}" aria-label="Sampai tanggal">
+    <button class="btn2" type="submit">Filter</button>
+  </form>
+  <div class="sc"><table style="min-width:980px">
+    <thead><tr><th>Waktu (WIB)</th><th>User</th><th>Aksi</th><th>Objek</th><th>Hasil</th><th>IP klien</th><th>Detail</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+    <tr>
+      <td>{{ r.time }}</td><td>{{ r.username or '–' }}</td><td>{{ r.action }}</td>
+      <td>{{ r.object_type or '–' }}{% if r.object_id %} #{{ r.object_id }}{% endif %}</td>
+      <td><span class="b {{ 'up' if r.result == 'success' else 'dn' }}">{{ r.result }}</span></td>
+      <td>{{ r.client_ip or '–' }}</td>
+      <td style="white-space:normal;max-width:380px;word-break:break-all">{{ r.details or '–' }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="7" class="m">Tidak ada catatan yang cocok.</td></tr>
+    {% endfor %}
+    </tbody></table></div>
+  <div class="pg"><span class="m">{{ total }} entri · Page {{ page }} of {{ pages }}</span>
+    {% if page > 1 %}<a class="lk" href="{{ url_for('audit_log') }}?{{ base_q }}&page={{ page - 1 }}">Previous</a>{% endif %}
+    {% if page < pages %}<a class="lk" href="{{ url_for('audit_log') }}?{{ base_q }}&page={{ page + 1 }}">Next</a>{% endif %}</div>
+</div>
+{% endblock %}

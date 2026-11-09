@@ -37,6 +37,7 @@ CREATE TABLE devices (
   last_latency_ms      DECIMAL(8,2) NULL,
   last_packet_loss     TINYINT UNSIGNED NULL,
   next_check_at        DATETIME(3)  NULL,             -- dipakai scheduler
+  manual_requested_at  DATETIME(3)  NULL,
   created_at           DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at           DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY uq_devices_ip (ip_address),
@@ -54,7 +55,7 @@ CREATE TABLE check_results (
   id              BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   device_id       INT UNSIGNED NOT NULL,
   checked_at      DATETIME(3)  NOT NULL,
-  check_kind      ENUM('regular','retry') NOT NULL DEFAULT 'regular',
+  check_kind      ENUM('regular','retry', 'manual') NOT NULL DEFAULT 'regular',
   method          ENUM('icmp','tcp') NOT NULL,
   success         TINYINT(1)   NOT NULL,
   latency_avg_ms  DECIMAL(8,2) NULL,

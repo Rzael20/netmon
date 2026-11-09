@@ -298,3 +298,91 @@ def check_status(ids, since):
             "done": bool(r["done"]), "last_check_at": wib_short(r["last_check_at"]),
         } for r in cur.fetchall()]
     return {"threshold": threshold, "devices": devs}
+
+# ---------- manajemen pengguna ----------
+class DuplicateUser(Exception):
+    pass
+
+class LastAdmin(Exception):
+    pass
+
+def list_users():
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT id, username, full_name, role, is_active, locked_until,
+                      last_login_at, created_at FROM users ORDER BY username""")
+        rows = cur.fetchall()
+    now = utcnow()
+    for r in rows:
+        r["locked"] = bool(r["locked_until"] and r["locked_until"] > now)
+        r["last_login"] = wib_short(r["last_login_at"])
+        r["created"] = wib_short(r["created_at"])
+    return rows
+
+def create_user(username, full_name, role, is_active, password_hash):
+    try:
+        with connection() as conn, conn.cursor() as cur:
+            cur.execute(
+                """INSERT INTO users (username, password_hash, full_name, role, is_active)
+                   VALUES (%s,%s,%s,%s,%s)""",
+                (username, password_hash, full_name, role, int(is_active)))
+            return cur.lastrowid
+    except pymysql.err.IntegrityError as e:
+        if e.args and e.args[0] == 1062:
+            raise DuplicateUser()
+        raise
+
+def update_user(uid, full_name, role, is_active):
+    """Mengembalikan dict perubahan, atau None jika pengguna tidak ada."""
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT full_name, role, is_active FROM users WHERE id = %s FOR UPDATE", (uid,))
+        old = cur.fetchone()
+        if old is None:
+            return None
+        if old["role"] == "admin" and old["is_active"] and (role != "admin" or not is_active):
+            cur.execute(
+                "SELECT COUNT(*) AS n FROM users WHERE role='admin' AND is_active=1 AND id <> %s FOR UPDATE",
+                (uid,))
+            if cur.fetchone()["n"] == 0:
+                raise LastAdmin()
+        new = {"full_name": full_name, "role": role, "is_active": int(is_active)}
+        changes = {k: [old[k], v] for k, v in new.items() if old[k] != v}
+        cur.execute("UPDATE users SET full_name=%s, role=%s, is_active=%s WHERE id=%s",
+                    (full_name, role, int(is_active), uid))
+        return changes
+
+def set_password(uid, password_hash):
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """UPDATE users SET password_hash = %s, failed_login_count = 0, locked_until = NULL
+               WHERE id = %s""", (password_hash, uid))
+
+# ---------- audit log ----------
+def list_audit(username="", action="", result="", since=None, until=None, page=1, per_page=50):
+    where, args = [], []
+    if username:
+        where.append("username LIKE %s"); args.append(f"%{username}%")
+    if action:
+        where.append("action = %s"); args.append(action)
+    if result:
+        where.append("result = %s"); args.append(result)
+    if since:
+        where.append("created_at >= %s"); args.append(since)
+    if until:
+        where.append("created_at < %s"); args.append(until)
+    w = (" WHERE " + " AND ".join(where)) if where else ""
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(f"SELECT COUNT(*) AS n FROM audit_logs{w}", args)
+        total = cur.fetchone()["n"]
+        cur.execute(
+            f"""SELECT created_at, username, action, object_type, object_id, result, client_ip, details
+                FROM audit_logs{w} ORDER BY id DESC LIMIT %s OFFSET %s""",
+            args + [per_page, (page - 1) * per_page])
+        rows = cur.fetchall()
+        cur.execute("SELECT DISTINCT action FROM audit_logs ORDER BY action")
+        actions = [r["action"] for r in cur.fetchall()]
+    for r in rows:
+        r["time"] = wib(r["created_at"])
+        d = r["details"]
+        r["details"] = d if (d is None or isinstance(d, str)) else json.dumps(d)
+    return rows, total, actions

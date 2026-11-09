@@ -1,0 +1,48 @@
+{% extends "layout.html" %}
+{% block crumb %}Home / User Management / {{ 'Add' if mode == 'new' else 'Edit' }}{% endblock %}
+{% block heading %}{{ 'Add User' if mode == 'new' else 'Edit User' }}{% endblock %}
+{% block content %}
+<div class="c">
+<form method="post">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <div class="fg">
+    <div><label for="un">Username</label>
+      <input class="in" id="un" name="username" value="{{ form.get('username','') }}" {{ 'readonly' if mode == 'edit' }} required>
+      {% if errors.username %}<div class="fe">{{ errors.username }}</div>{% endif %}</div>
+    <div><label for="fn">Full Name</label>
+      <input class="in" id="fn" name="full_name" value="{{ form.get('full_name') or '' }}">
+      {% if errors.full_name %}<div class="fe">{{ errors.full_name }}</div>{% endif %}</div>
+    <div><label for="rl">Role</label>
+      <select class="in" id="rl" name="role" {{ 'disabled' if is_self }}>
+        {% for r in roles %}<option value="{{ r }}" {{ 'selected' if form.get('role') == r }}>{{ r|capitalize }}</option>{% endfor %}
+      </select>
+      {% if errors.role %}<div class="fe">{{ errors.role }}</div>{% endif %}</div>
+  </div>
+  {% if mode == 'new' %}
+  <div class="fg" style="margin-top:16px">
+    <div><label for="pw">Password (minimal 12 karakter)</label><input class="in" id="pw" name="password" type="password" autocomplete="new-password" required></div>
+    <div><label for="pw2">Ulangi password</label><input class="in" id="pw2" name="password2" type="password" autocomplete="new-password" required></div>
+  </div>
+  {% if errors.password %}<div class="fe">{{ errors.password }}</div>{% endif %}
+  {% endif %}
+  <p><label style="display:flex;gap:8px;align-items:center;font-size:14px;color:#14202E">
+    <input type="checkbox" name="is_active" value="1" {{ 'checked' if form.get('is_active') in (1, '1') }} {{ 'disabled' if is_self }}> Account active</label>
+    {% if is_self %}<span class="m">Anda tidak dapat mengubah role atau status akun sendiri.</span>{% endif %}</p>
+  <div class="bar"><button class="btn" type="submit">Save</button><a class="btn2" href="{{ url_for('users') }}">Cancel</a></div>
+</form>
+</div>
+{% if mode == 'edit' %}
+<div class="c">
+  <h2>Reset Password</h2>
+  <p class="m">Password baru ditetapkan oleh Administrator dan akun yang terkunci otomatis dibuka. Sampaikan password baru langsung ke pengguna.</p>
+  <form method="post" action="{{ url_for('user_reset', uid=target.id) }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <div class="fg">
+      <div><label for="rp">Password baru (minimal 12 karakter)</label><input class="in" id="rp" name="password" type="password" autocomplete="new-password" required></div>
+      <div><label for="rp2">Ulangi password</label><input class="in" id="rp2" name="password2" type="password" autocomplete="new-password" required></div>
+    </div>
+    <p><button class="btn2" type="submit">Reset Password</button></p>
+  </form>
+</div>
+{% endif %}
+{% endblock %}
