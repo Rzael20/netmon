@@ -1,0 +1,88 @@
+{% extends "layout.html" %}
+{% block crumb %}Home / Dashboard{% endblock %}
+{% block heading %}Dashboard{% endblock %}
+{% block content %}
+<div class="hd"><span class="m" id="upd">Checks run every 5 minutes</span><span id="engine" class="b un">Engine: ...</span></div>
+{% if user.role in ('admin', 'operator') %}
+<div class="c" id="mc" data-csrf="{{ csrf_token() }}">
+  <div class="hd">
+    <div><h2 style="margin:0">Manual Check</h2>
+      <div class="m">Periksa perangkat sekarang tanpa menunggu jadwal 5 menit. Hasilnya dicatat sebagai pemeriksaan manual.</div></div>
+    <div class="bar">
+      <button class="btn" id="mc-all" type="button">Check All Devices</button>
+      <button class="btn2" id="mc-pick" type="button" aria-expanded="false" aria-controls="mc-panel">Choose Devices…</button>
+    </div>
+  </div>
+  <div id="mc-panel" hidden style="margin-top:14px">
+    <div class="bar" style="margin-bottom:8px">
+      <input class="in" id="mc-q" aria-label="Cari perangkat" placeholder="Search name or IP" style="min-width:220px">
+      <button class="lk" id="mc-selall" type="button">Select all shown</button>
+      <button class="lk" id="mc-clear" type="button">Clear</button>
+      <button class="btn" id="mc-run" type="button" disabled>Check Selected (0)</button>
+    </div>
+    <div class="mc-list" id="mc-list" role="group" aria-label="Pilih perangkat"></div>
+  </div>
+  <div id="mc-msg" class="m" role="status" style="margin-top:10px"></div>
+  <div class="sc" id="mc-res-wrap" hidden>
+    <table style="min-width:560px"><thead><tr><th>Device</th><th>IP</th><th>Result</th><th>Status</th><th>Latency</th><th>Loss</th></tr></thead>
+    <tbody id="mc-res"></tbody></table></div>
+</div>
+{% endif %}
+<div class="cards" id="cards"></div>
+<div class="g2">
+  <div class="c"><h2>Device Availability</h2><div class="m">Last 24 hours, % of successful checks</div><div id="avail"></div></div>
+  <div class="c"><h2>Device Status Distribution</h2><div class="bar" style="gap:28px"><div id="donut"></div><div id="legend"></div></div></div>
+</div>
+<div class="c"><h2>Devices Requiring Attention</h2><div class="sc"><table>
+  <thead><tr><th>Device Name</th><th>IP Address</th><th>Device Type</th><th>Status</th><th>Last Check</th><th></th></tr></thead>
+  <tbody id="att"></tbody></table></div></div>
+<div class="g2">
+  <div class="c"><h2>Recent Monitoring Activity</h2><div id="act"></div></div>
+  <div class="c"><h2>Recent Incidents</h2><div class="sc"><table>
+    <thead><tr><th>Status</th><th>Device</th><th>First failure</th><th>Recovered</th><th>Duration</th></tr></thead>
+    <tbody id="incs"></tbody></table></div></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const COL={up:'#1E7B3A',down:'#B3261E',unknown:'#6B7785'};
+const el=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e;};
+const badge=s=>el('span',{up:'UP',down:'DOWN',unknown:'UNKNOWN',maintenance:'NONAKTIF'}[s],'b '+({up:'up',down:'dn'}[s]||'un'));
+const dur=s=>{if(s==null)return null;const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return (h?h+' j ':'')+m+' m '+(s%60)+' d';};
+function cell(tr,c){const t=el('td');if(c instanceof Node)t.appendChild(c);else t.textContent=(c==null||c==='')?'–':c;tr.appendChild(t);}
+function fill(id,rows,empty,cols){const b=$(id);b.replaceChildren();
+  rows.forEach(r=>{const tr=el('tr');r.forEach(c=>cell(tr,c));b.appendChild(tr);});
+  if(!rows.length){const tr=el('tr'),t=el('td',empty,'m');t.colSpan=cols;tr.appendChild(t);b.appendChild(tr);}}
+function cards(s){const box=$('cards');box.replaceChildren();
+  [['Total Devices',s.total,'#0F2742',s.maintenance?s.maintenance+' nonaktif':''],['UP',s.up,COL.up,''],['DOWN',s.down,COL.down,''],['UNKNOWN',s.unknown,COL.unknown,'']].forEach(([l,n,c,note])=>{
+    const d=el('div',null,'c');d.style.borderTop='3px solid '+c;d.appendChild(el('div',l,'k'));d.appendChild(el('div',n,'n'));if(note)d.appendChild(el('div',note,'m'));box.appendChild(d);});}
+function donut(s){const total=s.up+s.down+s.unknown,C=251.3;let off=0,segs='';
+  [['up',s.up],['down',s.down],['unknown',s.unknown]].forEach(([k,n])=>{if(!n)return;const len=C*n/total;
+    segs+=`<circle cx="60" cy="60" r="40" stroke="${COL[k]}" stroke-dasharray="${len} ${C}" stroke-dashoffset="${-off}"/>`;off+=len;});
+  $('donut').innerHTML=`<svg viewBox="0 0 120 120" width="140" role="img" aria-label="UP ${s.up}, DOWN ${s.down}, UNKNOWN ${s.unknown}"><g fill="none" stroke-width="14" transform="rotate(-90 60 60)"><circle cx="60" cy="60" r="40" stroke="#E8EBF0"/>${segs}</g><text x="60" y="66" text-anchor="middle" font-size="22" font-weight="600" fill="#14202E">${total}</text></svg>`;
+  const lg=$('legend');lg.replaceChildren();
+  [['up',s.up],['down',s.down],['unknown',s.unknown]].forEach(([k,n])=>{const r=el('div',null,'rw');r.style.border='0';r.appendChild(badge(k));r.appendChild(el('span',n+(n===1?' device':' devices')));lg.appendChild(r);});}
+function avail(a){const box=$('avail');
+  if(a.length<2){box.textContent='Belum cukup data pemeriksaan.';box.className='m';return;}
+  box.className='';
+  const lo=Math.min(80,Math.floor(Math.min(...a.map(p=>p.pct))/10)*10),X=i=>40+520*i/(a.length-1),Y=v=>20+(100-v)/(100-lo)*120;
+  const pts=a.map((p,i)=>X(i).toFixed(1)+','+Y(p.pct).toFixed(1)).join(' ');
+  box.innerHTML=`<svg viewBox="0 0 560 170" width="100%" role="img" aria-label="Ketersediaan 24 jam terakhir"><g stroke="#E1E6ED"><path d="M40 20H560M40 80H560M40 140H560"/></g><g fill="#5B6B7C" font-size="11"><text x="0" y="24">100%</text><text x="0" y="84">${(100+lo)/2}%</text><text x="0" y="144">${lo}%</text><text x="40" y="164">${a[0].t}</text><text x="525" y="164">${a[a.length-1].t}</text></g><polygon fill="#0E7C86" fill-opacity=".12" points="40,140 ${pts} 560,140"/><polyline fill="none" stroke="#0E7C86" stroke-width="2" points="${pts}"/></svg>`;}
+function render(d){
+  const e=$('engine');e.textContent='Engine: '+(d.engine.stale?'TIDAK AKTIF':'aktif')+(d.engine.last_beat_at?' (terakhir '+d.engine.last_beat_at+' WIB)':'');
+  e.className='b '+(d.engine.stale?'dn':'up');
+  cards(d.summary);donut(d.summary);avail(d.availability);
+  fill('att',d.attention.map(x=>{const a=el('a','View','lk');a.href='/devices?q='+encodeURIComponent(x.ip_address);
+    return [x.name,x.ip_address,x.device_type,badge(x.status),x.last_check_at,a];}),'Tidak ada perangkat bermasalah.',6);
+  const act=$('act');act.replaceChildren();
+  d.activity.forEach(x=>{const r=el('div',null,'rw');r.appendChild(el('b',x.name));
+    const s=el('span');if(!x.ok)s.appendChild(el('span','Failed','b dn'));s.append((x.ok?'':' ')+x.text);r.appendChild(s);r.appendChild(el('span',x.time,'m'));act.appendChild(r);});
+  if(!d.activity.length)act.appendChild(el('div','Belum ada hasil pemeriksaan.','m'));
+  fill('incs',d.incidents.map(i=>[el('span',i.open?'AKTIF':'Selesai','b '+(i.open?'dn':'up')),i.device_name+' ('+i.device_ip+')',i.first_failure_at,i.recovered_at,dur(i.duration_seconds)]),'Belum ada insiden.',5);
+}
+async function load(){try{const r=await fetch('/api/dashboard');if(r.status===401){location='/login';return;}
+  render(await r.json());$('upd').textContent='Checks run every 5 minutes · Page updated '+new Date().toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta'})+' WIB';
+}catch(e){$('upd').textContent='Gagal memuat data';}}
+load();setInterval(load,30000);
+</script>
+<script src="{{ url_for('static', filename='manual.js') }}"></script>
+{% endblock %}

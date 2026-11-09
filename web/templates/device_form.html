@@ -1,0 +1,43 @@
+{% extends "layout.html" %}
+{% block crumb %}Home / Devices / {{ 'Add' if mode == 'new' else 'Edit' }}{% endblock %}
+{% block heading %}{{ 'Add Device' if mode == 'new' else 'Edit Device' }}{% endblock %}
+{% block content %}
+<div class="c">
+<form method="post">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <div class="fg">
+    <div><label for="name">Device Name</label><input class="in" id="name" name="name" value="{{ form.get('name','') }}" required>
+      {% if errors.name %}<div class="fe">{{ errors.name }}</div>{% endif %}</div>
+    <div><label for="ip">IP Address</label><input class="in" id="ip" name="ip_address" value="{{ form.get('ip_address','') }}" placeholder="192.168.1.1" required>
+      {% if errors.ip_address %}<div class="fe">{{ errors.ip_address }}</div>{% endif %}</div>
+    <div><label for="type">Device Type</label>
+      <select class="in" id="type" name="device_type">
+        <option value="">Pilih tipe</option>
+        {% for t in types %}<option {{ 'selected' if form.get('device_type') == t }}>{{ t }}</option>{% endfor %}
+      </select>
+      {% if errors.device_type %}<div class="fe">{{ errors.device_type }}</div>{% endif %}</div>
+    <div><label for="loc">Location / Group</label><input class="in" id="loc" name="location" value="{{ form.get('location','') }}">
+      {% if errors.location %}<div class="fe">{{ errors.location }}</div>{% endif %}</div>
+    <div><label for="mac">MAC Address (optional)</label><input class="in" id="mac" name="mac_address" value="{{ form.get('mac_address','') }}" placeholder="AA:BB:CC:DD:EE:FF">
+      {% if errors.mac_address %}<div class="fe">{{ errors.mac_address }}</div>{% endif %}</div>
+    <div><label for="cm">Check Method</label>
+      <select class="in" id="cm" name="check_method">
+        <option value="icmp" {{ 'selected' if form.get('check_method','icmp') == 'icmp' }}>ICMP Ping</option>
+        <option value="tcp" {{ 'selected' if form.get('check_method') == 'tcp' }}>TCP Port (jika perangkat memblokir ping)</option>
+      </select></div>
+    <div><label for="port">TCP Port (wajib jika metode TCP)</label><input class="in" id="port" name="tcp_port" value="{{ form.get('tcp_port','') }}" placeholder="445">
+      {% if errors.tcp_port %}<div class="fe">{{ errors.tcp_port }}</div>{% endif %}</div>
+    {% if user.role == 'admin' %}
+    <div><label for="iv">Interval (detik, kosong = default)</label><input class="in" id="iv" name="interval_seconds" value="{{ form.get('interval_seconds','') }}" placeholder="300">
+      {% if errors.interval_seconds %}<div class="fe">{{ errors.interval_seconds }}</div>{% endif %}</div>
+    {% endif %}
+  </div>
+  <p><label for="desc">Description</label><textarea class="in" id="desc" name="description" rows="3" style="width:100%">{{ form.get('description','') }}</textarea>
+    {% if errors.description %}<div class="fe">{{ errors.description }}</div>{% endif %}</p>
+  <p><label style="display:flex;gap:8px;align-items:center;font-size:14px;color:#14202E">
+    <input type="checkbox" name="is_active" value="1" {{ 'checked' if form.get('is_active') in (1, '1') }}> Monitoring enabled</label>
+    <span class="m">Jika dinonaktifkan, perangkat tidak diperiksa dan tidak masuk hitungan UP/DOWN.</span></p>
+  <div class="bar"><button class="btn" type="submit">Save</button><a class="btn2" href="{{ url_for('devices') }}">Cancel</a></div>
+</form>
+</div>
+{% endblock %}

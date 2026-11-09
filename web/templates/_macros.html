@@ -1,0 +1,3 @@
+{% macro badge(s) -%}
+<span class="b {{ {'up':'up','down':'dn'}.get(s,'un') }}">{{ {'up':'UP','down':'DOWN','unknown':'UNKNOWN','maintenance':'NONAKTIF'}[s] }}</span>
+{%- endmacro %}

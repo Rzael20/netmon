@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="app">
+  <nav class="sb">
+    <div class="lg"><i></i><span>Office Network Monitoring</span></div>
+    <a class="ni {{ 'on' if active == 'dashboard' }}" href="{{ url_for('dashboard') }}" aria-label="Dashboard">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z"/></svg><span>Dashboard</span></a>
+    <a class="ni {{ 'on' if active == 'devices' }}" href="{{ url_for('devices') }}" aria-label="Devices">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v4H2zM2 9h12v4H2z"/></svg><span>Devices</span></a>
+  </nav>
+  <div class="mn">
+    <div class="top">
+      <div><div class="bc">{% block crumb %}{% endblock %}</div><h1>{% block heading %}{% endblock %}</h1></div>
+      <div class="u">
+        <div><b>{{ user.username }}</b><small>{{ user.role|capitalize }}</small></div>
+        <div class="av" aria-hidden="true">{{ user.username[0]|upper }}</div>
+        <form method="post" action="{{ url_for('logout') }}">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          <button class="lk">Logout</button>
+        </form>
+      </div>
+    </div>
+    <div class="ct">
+      {% for cat, msg in get_flashed_messages(with_categories=true) %}
+      <div class="flash {{ cat }}" role="status">{{ msg }}</div>
+      {% endfor %}
+      {% block content %}{% endblock %}
+    </div>
+  </div>
+</div>
+{% endblock %}

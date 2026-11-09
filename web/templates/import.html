@@ -1,0 +1,28 @@
+{% extends "layout.html" %}
+{% block crumb %}Home / Devices / Import{% endblock %}
+{% block heading %}Import Devices (CSV){% endblock %}
+{% block content %}
+<div class="c">
+  <p>Kolom: <code>name, ip, type, location, description, check_method, port, interval</code>. Hanya <b>name</b> dan <b>ip</b> yang wajib.
+    Tipe harus salah satu dari: {{ types|join(', ') }}. Pemisah koma atau titik koma, encoding UTF-8, maksimal 1000 baris.
+    Kolom <code>interval</code> hanya berlaku jika Anda Administrator.</p>
+  <p><a class="lk" href="{{ url_for('device_import_template') }}">Unduh template CSV</a></p>
+  <form method="post" enctype="multipart/form-data" class="bar">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input class="in" type="file" name="file" accept=".csv,text/csv" required>
+    <button class="btn" type="submit">Import</button>
+    <a class="btn2" href="{{ url_for('devices') }}">Back</a>
+  </form>
+</div>
+{% if results %}
+<div class="c">
+  {% if results.error %}<div class="flash error">{{ results.error }}</div>
+  {% else %}
+  <h2>Hasil: {{ results.ok }} berhasil, {{ results.failed }} ditolak</h2>
+  <div class="sc"><table><thead><tr><th>Baris</th><th>IP</th><th>Hasil</th></tr></thead><tbody>
+    {% for n, ip, msg in results.rows %}<tr><td>{{ n }}</td><td>{{ ip or '–' }}</td><td>{{ msg }}</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

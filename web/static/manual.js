@@ -1,0 +1,107 @@
+(() => {
+  const root = document.getElementById('mc');
+  if (!root) return;
+  const $ = id => document.getElementById(id);
+  const CSRF = root.dataset.csrf;
+  const el = (t, x, c) => { const e = document.createElement(t); if (x != null) e.textContent = x; if (c) e.className = c; return e; };
+  const BADGE = { up: ['UP', 'up'], down: ['DOWN', 'dn'], unknown: ['UNKNOWN', 'un'] };
+  const badge = s => { const [t, c] = BADGE[s] || BADGE.unknown; return el('span', t, 'b ' + c); };
+  let devices = [], shown = [], selected = new Set(), running = false;
+
+  function msg(t, err) { const m = $('mc-msg'); m.textContent = t; m.style.color = err ? '#B3261E' : ''; }
+  function buttons() {
+    $('mc-all').disabled = running;
+    $('mc-run').disabled = running || selected.size === 0;
+    $('mc-run').textContent = 'Check Selected (' + selected.size + ')';
+  }
+
+  function renderList() {
+    const q = $('mc-q').value.toLowerCase(), box = $('mc-list');
+    box.replaceChildren();
+    shown = devices.filter(d => !q || (d.name + ' ' + d.ip_address + ' ' + d.device_type).toLowerCase().includes(q));
+    shown.forEach(d => {
+      const l = el('label', null, 'mc-row'), cb = el('input');
+      cb.type = 'checkbox';
+      cb.checked = selected.has(d.id);
+      cb.addEventListener('change', () => { cb.checked ? selected.add(d.id) : selected.delete(d.id); buttons(); });
+      l.append(cb, el('span', d.name, 'mc-n'), el('span', d.ip_address, 'm'), el('span', d.device_type, 'm'), badge(d.status));
+      box.appendChild(l);
+    });
+    if (!shown.length) box.appendChild(el('div', 'Tidak ada perangkat aktif yang cocok.', 'm'));
+  }
+
+  async function loadDevices() {
+    const r = await fetch('/api/devices');
+    if (r.status === 401) { location = '/login'; return; }
+    devices = await r.json();
+    selected = new Set([...selected].filter(id => devices.some(d => d.id === id)));
+    renderList(); buttons();
+  }
+
+  $('mc-pick').addEventListener('click', async () => {
+    const p = $('mc-panel'), open = p.hidden;
+    p.hidden = !open;
+    $('mc-pick').setAttribute('aria-expanded', String(open));
+    if (open) { try { await loadDevices(); } catch (e) { msg('Gagal memuat daftar perangkat.', true); } }
+  });
+  $('mc-q').addEventListener('input', renderList);
+  $('mc-selall').addEventListener('click', () => { shown.forEach(d => selected.add(d.id)); renderList(); buttons(); });
+  $('mc-clear').addEventListener('click', () => { selected.clear(); renderList(); buttons(); });
+  $('mc-all').addEventListener('click', () => start('all'));
+  $('mc-run').addEventListener('click', () => start([...selected]));
+
+  async function start(ids) {
+    if (running) return;
+    running = true; buttons(); msg('Mengirim permintaan…');
+    let data;
+    try {
+      const r = await fetch('/api/check-now', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF },
+        body: JSON.stringify({ ids }),
+      });
+      data = await r.json();
+      if (!r.ok) throw new Error(data.message || 'Permintaan gagal.');
+    } catch (e) {
+      running = false; buttons(); msg(e.message || 'Tidak dapat menghubungi server.', true); return;
+    }
+
+    const skip = new Map(data.skipped.map(s => [s.id, s.reason]));
+    const all = data.requested.concat([...skip.keys()]);
+    if (!all.length) { running = false; buttons(); msg('Tidak ada perangkat yang diperiksa.'); return; }
+    msg('Memeriksa ' + data.requested.length + ' perangkat…' + (skip.size ? ' (' + skip.size + ' dilewati)' : ''));
+    $('mc-res-wrap').hidden = false;
+    const t0 = Date.now();
+
+    const tick = async () => {
+      let d = null;
+      try {
+        d = await (await fetch('/api/check-status?ids=' + all.join(',') + '&since=' + encodeURIComponent(data.since))).json();
+      } catch (e) { /* coba lagi pada putaran berikut */ }
+      let pending = 0, okc = 0, bad = 0;
+      const body = $('mc-res');
+      body.replaceChildren();
+      ((d && d.devices) || []).forEach(x => {
+        const tr = el('tr');
+        const cell = c => { const td = el('td'); if (c instanceof Node) td.appendChild(c); else td.textContent = c; tr.appendChild(td); };
+        let res;
+        if (skip.has(x.id)) res = skip.get(x.id) + ' (hasil terakhir)';
+        else if (!x.done) { res = 'Checking…'; pending++; }
+        else if (x.packet_loss === 100) {
+          bad++;
+          res = x.status === 'down' ? 'No response' : 'No response (' + x.failures + '/' + d.threshold + ')';
+        } else { okc++; res = 'Responded'; }
+        cell(x.name); cell(x.ip_address); cell(res); cell(badge(x.status));
+        cell(x.latency_ms == null ? '–' : x.latency_ms.toFixed(1) + ' ms');
+        cell(x.packet_loss == null ? '–' : x.packet_loss + '%');
+        body.appendChild(tr);
+      });
+      if (pending && Date.now() - t0 < 120000) { setTimeout(tick, 2000); return; }
+      running = false; buttons();
+      msg(pending ? 'Sebagian belum selesai; hasilnya akan muncul di dashboard setelah engine selesai.'
+                  : 'Selesai: ' + okc + ' merespons, ' + bad + ' tidak merespons.');
+      if (typeof load === 'function') load();
+    };
+    setTimeout(tick, 1500);
+  }
+})();

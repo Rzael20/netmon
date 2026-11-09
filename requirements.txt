@@ -1,0 +1,7 @@
+pymysql
+cryptography
+python-dotenv
+flask
+waitress
+argon2-cffi
+tzdata
