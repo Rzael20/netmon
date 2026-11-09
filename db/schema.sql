@@ -26,7 +26,7 @@ CREATE TABLE devices (
   location             VARCHAR(100) NULL,
   description          TEXT         NULL,
   mac_address          CHAR(17)     NULL,
-  check_method         ENUM('icmp','tcp') NOT NULL DEFAULT 'icmp',
+  check_method         ENUM('icmp','tcp', 'arp') NOT NULL DEFAULT 'icmp',
   tcp_port             SMALLINT UNSIGNED NULL,
   interval_seconds     INT UNSIGNED NULL,             -- NULL = pakai default di settings
   is_active            TINYINT(1)   NOT NULL DEFAULT 1,  -- 0 = nonaktif/maintenance
@@ -56,7 +56,7 @@ CREATE TABLE check_results (
   device_id       INT UNSIGNED NOT NULL,
   checked_at      DATETIME(3)  NOT NULL,
   check_kind      ENUM('regular','retry', 'manual') NOT NULL DEFAULT 'regular',
-  method          ENUM('icmp','tcp') NOT NULL,
+  method          ENUM('icmp','tcp', 'arp') NOT NULL,
   success         TINYINT(1)   NOT NULL,
   latency_avg_ms  DECIMAL(8,2) NULL,
   latency_min_ms  DECIMAL(8,2) NULL,

@@ -24,6 +24,7 @@
       <select class="in" id="cm" name="check_method">
         <option value="icmp" {{ 'selected' if form.get('check_method','icmp') == 'icmp' }}>ICMP Ping</option>
         <option value="tcp" {{ 'selected' if form.get('check_method') == 'tcp' }}>TCP Port (jika perangkat memblokir ping)</option>
+        <option value="arp" {{ 'selected' if form.get('check_method') == 'arp' }}>ARP (hanya perangkat satu subnet dengan server)</option>
       </select></div>
     <div><label for="port">TCP Port (wajib jika metode TCP)</label><input class="in" id="port" name="tcp_port" value="{{ form.get('tcp_port','') }}" placeholder="445">
       {% if errors.tcp_port %}<div class="fe">{{ errors.tcp_port }}</div>{% endif %}</div>

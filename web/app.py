@@ -345,8 +345,8 @@ def parse_device(src, is_admin, existing=None):
             err["mac_address"] = "Format MAC tidak valid (contoh AA:BB:CC:DD:EE:FF)."
 
     d["check_method"] = (src.get("check_method") or "icmp").strip().lower()
-    if d["check_method"] not in ("icmp", "tcp"):
-        err["check_method"] = "Metode harus icmp atau tcp."
+    if d["check_method"] not in ("icmp", "tcp", "arp"):
+        err["check_method"] = "Metode harus icmp, tcp, atau arp."
 
     d["tcp_port"] = None
     if d["check_method"] == "tcp":

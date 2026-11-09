@@ -5,3 +5,4 @@ PyMySQL==1.2.3
 python-dotenv==1.2.4
 tzdata==2026.4
 waitress==3.0.2
+scapy

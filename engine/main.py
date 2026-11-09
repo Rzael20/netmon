@@ -4,7 +4,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from . import config, db
-from .checks import icmp_check, tcp_check
+from .checks import arp_check, icmp_check, tcp_check
 from .processor import process_result
 
 VERSION = "0.1.0"
@@ -52,11 +52,10 @@ async def check_one(dev, sem):
             timeout = config.get_int("ping_timeout_ms")
             if dev["check_method"] == "tcp":
                 res = await tcp_check(dev["ip_address"], dev["tcp_port"], timeout)
+            elif dev["check_method"] == "arp":
+                res = await arp_check(dev["ip_address"], config.get_int("ping_count"), timeout)
             else:
                 res = await icmp_check(dev["ip_address"], config.get_int("ping_count"), timeout)
-            await asyncio.to_thread(
-                process_result, dev["id"], res, dev["check_method"], bool(dev["manual"])
-            )
     except Exception:
         failed = True
         log.exception("Gagal memproses pemeriksaan %s", dev["ip_address"])
@@ -66,6 +65,13 @@ async def check_one(dev, sem):
 
 async def main():
     setup_logging()
+    try:
+        import ctypes
+        if not ctypes.windll.shell32.IsUserAnAdmin():
+            log.warning("Engine tidak berjalan sebagai Administrator: metode cek ARP bisa membaca "
+                        "entri lama (cache) dan memberi hasil UP yang keliru.")
+    except Exception:
+        pass
     config.SETTINGS.update(await asyncio.to_thread(db.load_settings))
     await asyncio.to_thread(db.spread_overdue)
     sem = asyncio.Semaphore(config.get_int("max_concurrency"))
