@@ -66,7 +66,7 @@ function avail(a){const box=$('avail');
   box.className='';
   const lo=Math.min(80,Math.floor(Math.min(...a.map(p=>p.pct))/10)*10),X=i=>40+520*i/(a.length-1),Y=v=>20+(100-v)/(100-lo)*120;
   const pts=a.map((p,i)=>X(i).toFixed(1)+','+Y(p.pct).toFixed(1)).join(' ');
-  box.innerHTML=`<svg viewBox="0 0 560 170" width="100%" role="img" aria-label="Ketersediaan 24 jam terakhir"><g stroke="#E1E6ED"><path d="M40 20H560M40 80H560M40 140H560"/></g><g fill="#5B6B7C" font-size="11"><text x="0" y="24">100%</text><text x="0" y="84">${(100+lo)/2}%</text><text x="0" y="144">${lo}%</text><text x="40" y="164">${a[0].t}</text><text x="525" y="164">${a[a.length-1].t}</text></g><polygon fill="#0E7C86" fill-opacity=".12" points="40,140 ${pts} 560,140"/><polyline fill="none" stroke="#0E7C86" stroke-width="2" points="${pts}"/></svg>`;}
+  box.innerHTML=`<svg viewBox="0 0 580 170" width="100%" role="img" aria-label="Ketersediaan 24 jam terakhir"><g stroke="#E1E6ED"><path d="M40 20H560M40 80H560M40 140H560"/></g><g fill="#5B6B7C" font-size="10"><text x="0" y="24">100%</text><text x="0" y="84">${(100+lo)/2}%</text><text x="0" y="144">${lo}%</text><text x="40" y="164">${a[0].t}</text><text x="500" y="164">${a[a.length-1].t}</text></g><polygon fill="#0E7C86" fill-opacity=".12" points="40,140 ${pts} 560,140"/><polyline fill="none" stroke="#0E7C86" stroke-width="2" points="${pts}"/></svg>`;}
 function render(d){
   const e=$('engine');e.textContent='Engine: '+(d.engine.stale?'TIDAK AKTIF':'aktif')+(d.engine.last_beat_at?' (terakhir '+d.engine.last_beat_at+' WIB)':'');
   e.className='b '+(d.engine.stale?'dn':'up');

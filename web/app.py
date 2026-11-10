@@ -269,6 +269,137 @@ def audit_log():
     return render_template("audit.html", user=g.user, active="audit", rows=rows, total=total,
                            actions=actions, f=f, page=page, pages=pages, base_q=base_q)
 
+# ---------- detail perangkat, riwayat pemeriksaan, riwayat insiden ----------
+def _day(s):
+    try:
+        return datetime.strptime(s, "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+def _utc_start(d):
+    """Awal hari WIB -> UTC."""
+    return datetime.combine(d, time.min, tzinfo=db.WIB).astimezone(timezone.utc).replace(tzinfo=None)
+
+def _date_range(default_yesterday=False):
+    a = request.args
+    d1, d2 = _day(a.get("from", "")), _day(a.get("to", ""))
+    if default_yesterday and "from" not in a and "to" not in a:
+        d1 = datetime.now(db.WIB).date() - timedelta(days=1)  # kunjungan pertama: 24 jam terakhir
+    since = _utc_start(d1) if d1 else None
+    until = _utc_start(d2 + timedelta(days=1)) if d2 else None
+    return since, until, (d1.isoformat() if d1 else ""), (d2.isoformat() if d2 else "")
+
+@app.route("/devices/<int:did>")
+@login_required()
+def device_detail(did):
+    dev = db.get_device_detail(did) or abort(404)
+    checks, _agg = db.list_checks(device_id=did, per_page=15)
+    incs, _summary, _n = db.list_incidents(device_id=did, per_page=10)
+    return render_template("device_detail.html", user=g.user, active="devices",
+                           dev=dev, checks=checks, incidents=incs, stats=db.device_stats(did))
+
+@app.route("/api/devices/<int:did>/series")
+@login_required()
+def api_device_series(did):
+    if db.get_device(did) is None:
+        return jsonify(message="Perangkat tidak ditemukan."), 404
+    rng = request.args.get("range", "24h")
+    if rng not in ("1h", "24h", "7d"):
+        rng = "24h"
+    return jsonify(db.device_series(did, rng))
+
+@app.route("/history")
+@login_required()
+def history():
+    a = request.args
+    device_id = a.get("device", type=int)
+    result = a.get("result", "")
+    result = result if result in ("success", "failed") else ""
+    kind = a.get("kind", "")
+    kind = kind if kind in ("regular", "retry", "manual") else ""
+    since, until, f_from, f_to = _date_range(default_yesterday=True)
+    page = max(a.get("page", 1, type=int), 1)
+    rows, agg = db.list_checks(device_id, result, kind, since, until, page, 50)
+    pages = max((agg["total"] + 49) // 50, 1)
+    rate = round(100 * (agg["total"] - agg["failed"]) / agg["total"], 1) if agg["total"] else None
+    f = {"device": device_id or "", "result": result, "kind": kind, "from": f_from, "to": f_to}
+    return render_template("history.html", user=g.user, active="history", rows=rows, agg=agg,
+                           rate=rate, f=f, page=page, pages=pages, base_q=urlencode(f),
+                           devices=db.device_choices())
+
+@app.route("/incidents")
+@login_required()
+def incidents():
+    a = request.args
+    device_id = a.get("device", type=int)
+    status = a.get("status", "")
+    status = status if status in ("ongoing", "resolved") else ""
+    since, until, f_from, f_to = _date_range()
+    page = max(a.get("page", 1, type=int), 1)
+    rows, summary, total = db.list_incidents(status, device_id, since, until, page, 25)
+    pages = max((total + 24) // 25, 1)
+    f = {"device": device_id or "", "status": status, "from": f_from, "to": f_to}
+    return render_template("incidents.html", user=g.user, active="incidents", rows=rows,
+                           summary=summary, total=total, f=f, page=page, pages=pages,
+                           base_q=urlencode(f), devices=db.device_choices())
+
+# ---------- settings ----------
+SETTING_GROUPS = [
+    ("monitoring", "Monitoring Configuration",
+     "Aturan pemeriksaan. Engine membaca perubahan dalam sekitar 1 menit."),
+    ("retention", "Data Retention",
+     "Pemeriksaan detail yang lebih tua dari batas ini diringkas per hari lalu dihapus (job harian pukul 02.00 WIB)."),
+]
+SETTING_SPECS = [
+    ("default_interval_seconds", "Interval pemeriksaan default (detik)", 30, 3600,
+     "Dipakai perangkat yang tidak punya interval sendiri.", "monitoring"),
+    ("down_threshold", "Ambang DOWN (kegagalan berturut-turut)", 1, 10,
+     "Makin kecil makin cepat terdeteksi, tapi makin rawan alarm palsu.", "monitoring"),
+    ("retry_interval_seconds", "Interval ulang saat gagal (detik)", 10, 600,
+     "Setelah satu pemeriksaan gagal, diulang dengan jeda ini sampai ambang DOWN tercapai.", "monitoring"),
+    ("down_recheck_seconds", "Interval saat DOWN (detik, 0 = interval normal)", 0, 3600,
+     "Seberapa sering perangkat DOWN diperiksa agar pemulihan cepat terdeteksi.", "monitoring"),
+    ("ping_count", "Jumlah paket per pemeriksaan", 1, 10,
+     "Packet loss dihitung dari jumlah paket ini.", "monitoring"),
+    ("ping_timeout_ms", "Timeout per paket (ms)", 500, 10000,
+     "Batas tunggu balasan satu paket.", "monitoring"),
+    ("max_concurrency", "Pemeriksaan bersamaan maksimum", 1, 200,
+     "Perubahan baru berlaku setelah engine di-restart.", "monitoring"),
+    ("heartbeat_stale_seconds", "Batas engine dianggap mati (detik)", 60, 900,
+     "Jika engine tidak mengirim heartbeat selama ini, status perangkat menjadi UNKNOWN.", "monitoring"),
+    ("stale_multiplier", "Data dianggap basi (kelipatan interval)", 2, 20,
+     "Perangkat tanpa pemeriksaan selama kelipatan interval ini menjadi UNKNOWN.", "monitoring"),
+    ("detail_retention_days", "Simpan data pemeriksaan detail (hari)", 7, 730,
+     "Ringkasan harian tetap disimpan.", "retention"),
+    ("audit_retention_days", "Simpan audit log (hari)", 30, 3650,
+     "Pembersihan audit log dijalankan terpisah (lihat catatan retensi).", "retention"),
+]
+
+@app.route("/settings", methods=["GET", "POST"])
+@login_required("admin")
+def settings():
+    form, errors = db.get_settings(), {}
+    if request.method == "POST":
+        new = {}
+        for key, label, lo, hi, _help, _grp in SETTING_SPECS:
+            raw = (request.form.get(key) or "").strip()
+            form[key] = raw
+            try:
+                v = int(raw)
+                if not lo <= v <= hi:
+                    raise ValueError
+                new[key] = v
+            except ValueError:
+                errors[key] = f"Isi angka {lo}–{hi}."
+        if not errors:
+            changes = db.save_settings(new, g.user["id"])
+            audit("settings.update", "success", g.user, object_type="settings", details=changes)
+            flash("Pengaturan disimpan. Engine membacanya dalam sekitar 1 menit.", "success")
+            return redirect(url_for("settings"))
+    return render_template("settings.html", user=g.user, active="settings", form=form,
+                           errors=errors, specs=SETTING_SPECS, groups=SETTING_GROUPS,
+                           info=db.app_info())
+
 # ---------- pemeriksaan manual ----------
 def _int_list(v, limit=1000):
     if not isinstance(v, list) or not v or len(v) > limit:

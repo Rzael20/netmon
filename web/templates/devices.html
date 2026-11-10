@@ -32,7 +32,7 @@
     <tbody>
     {% for d in devices %}
     <tr>
-      <td><b>{{ d.name }}</b></td><td>{{ d.ip_address }}</td><td>{{ d.device_type }}</td><td>{{ d.location or '–' }}</td>
+      <td><b><a href="{{ url_for('device_detail', did=d.id) }}">{{ d.name }}</a></b></td><td>{{ d.ip_address }}</td><td>{{ d.device_type }}</td><td>{{ d.location or '–' }}</td>
       <td>{{ d.mac_address or '–' }}</td><td>{{ badge(d.status) }}</td>
       <td>{{ d.check_method|upper }}{% if d.check_method == 'auto' and d.last_method %} <span class="m">via {{ d.last_method|upper }}</span>{% endif %}</td>
       <td>{% if d.latency_ms is not none %}{{ '%.1f'|format(d.latency_ms) }} ms{% else %}–{% endif %}</td>

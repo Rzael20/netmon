@@ -1,7 +1,7 @@
 import json
 import os
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pymysql
@@ -124,11 +124,15 @@ def _overview(cur):
             "device_type": r["device_type"], "location": r["location"] or "",
             "description": r["description"] or "", "mac_address": r["mac_address"],
             "check_method": r["check_method"], "last_method": r["last_method"],
+            "tcp_port": r["tcp_port"], "is_active": r["is_active"],
+            "effective_interval": r["interval_seconds"] or default_iv,
             "status": eff,
             "latency_ms": float(r["last_latency_ms"]) if r["last_latency_ms"] is not None else None,
             "packet_loss": r["last_packet_loss"],
             "last_check_at": wib_short(r["last_check_at"]),
             "last_connect_at": wib_short(r["last_connect_at"]),
+            "last_check_full": wib(r["last_check_at"]),
+            "last_connect_full": wib(r["last_connect_at"]),
         })
     summary["total"] = len(devices)
     return engine, devices, summary
@@ -148,8 +152,9 @@ def dashboard_data():
                WHERE checked_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
                GROUP BY h ORDER BY h""")
         availability = [{
-            "t": _w(datetime.strptime(r["h"], "%Y-%m-%d %H:%M:%S")).strftime("%H:%M"),
-            "pct": round(float(r["pct"]), 1)} for r in cur.fetchall()]
+            "t": _w(datetime.strptime(r["h"], "%Y-%m-%d %H:%M:%S")).strftime("%d/%m %H:%M"),
+            "pct": round(float(r["pct"]), 1)
+        } for r in cur.fetchall()]
 
         cur.execute(
             """SELECT d.name, r.checked_at, r.success, r.latency_avg_ms, r.packet_loss_pct
@@ -387,3 +392,208 @@ def list_audit(username="", action="", result="", since=None, until=None, page=1
         d = r["details"]
         r["details"] = d if (d is None or isinstance(d, str)) else json.dumps(d)
     return rows, total, actions
+
+# ---------- detail perangkat, riwayat pemeriksaan, riwayat insiden ----------
+def fmt_duration(sec):
+    if sec is None:
+        return "–"
+    sec = int(sec)
+    d, r = divmod(sec, 86400)
+    h, r = divmod(r, 3600)
+    m, s = divmod(r, 60)
+    parts = []
+    if d:
+        parts.append(f"{d} hr")
+    if h:
+        parts.append(f"{h} j")
+    if m:
+        parts.append(f"{m} m")
+    return " ".join(parts) if parts else f"{s} d"
+
+def device_choices():
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT id, name, ip_address FROM devices ORDER BY name")
+        return cur.fetchall()
+
+def get_device_detail(did):
+    _, devices, _ = list_devices()
+    for d in devices:
+        if d["id"] == did:
+            return d
+    return None
+
+def list_checks(device_id=None, result="", kind="", since=None, until=None, page=1, per_page=50):
+    where, args = [], []
+    if device_id:
+        where.append("r.device_id = %s"); args.append(device_id)
+    if result == "success":
+        where.append("r.success = 1")
+    elif result == "failed":
+        where.append("r.success = 0")
+    if kind in ("regular", "retry", "manual"):
+        where.append("r.check_kind = %s"); args.append(kind)
+    if since:
+        where.append("r.checked_at >= %s"); args.append(since)
+    if until:
+        where.append("r.checked_at < %s"); args.append(until)
+    w = (" WHERE " + " AND ".join(where)) if where else ""
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"""SELECT COUNT(*) AS n, SUM(r.success = 0) AS failed, AVG(r.latency_avg_ms) AS lat
+                FROM check_results r{w}""", args)
+        a = cur.fetchone()
+        agg = {"total": int(a["n"] or 0), "failed": int(a["failed"] or 0),
+               "lat": round(float(a["lat"]), 1) if a["lat"] is not None else None}
+        cur.execute(
+            f"""SELECT r.checked_at, r.check_kind, r.method, r.success, r.latency_avg_ms,
+                       r.packet_loss_pct, r.status_after, d.id AS device_id, d.name, d.ip_address
+                FROM check_results r JOIN devices d ON d.id = r.device_id{w}
+                ORDER BY r.checked_at DESC, r.id DESC LIMIT %s OFFSET %s""",
+            args + [per_page, (page - 1) * per_page])
+        rows = [{
+            "time": wib(r["checked_at"]), "device_id": r["device_id"], "name": r["name"],
+            "ip": r["ip_address"], "kind": r["check_kind"], "method": r["method"],
+            "ok": bool(r["success"]),
+            "latency_ms": float(r["latency_avg_ms"]) if r["latency_avg_ms"] is not None else None,
+            "loss": r["packet_loss_pct"], "status": r["status_after"],
+        } for r in cur.fetchall()]
+    return rows, agg
+
+def list_incidents(status="", device_id=None, since=None, until=None, page=1, per_page=25):
+    base, args = [], []
+    if device_id:
+        base.append("device_id = %s"); args.append(device_id)
+    if since:
+        base.append("first_failure_at >= %s"); args.append(since)
+    if until:
+        base.append("first_failure_at < %s"); args.append(until)
+    bw = (" WHERE " + " AND ".join(base)) if base else ""
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(f"SELECT COUNT(*) AS n, SUM(recovered_at IS NULL) AS ongoing FROM incidents{bw}", args)
+        a = cur.fetchone()
+        total, ongoing = int(a["n"] or 0), int(a["ongoing"] or 0)
+        summary = {"total": total, "ongoing": ongoing, "resolved": total - ongoing}
+        cond = list(base)
+        if status == "ongoing":
+            cond.append("recovered_at IS NULL")
+        elif status == "resolved":
+            cond.append("recovered_at IS NOT NULL")
+        w = (" WHERE " + " AND ".join(cond)) if cond else ""
+        cur.execute(
+            f"""SELECT id, device_id, device_name, device_ip, first_failure_at, down_confirmed_at,
+                       recovered_at, duration_seconds, note
+                FROM incidents{w} ORDER BY first_failure_at DESC LIMIT %s OFFSET %s""",
+            args + [per_page, (page - 1) * per_page])
+        now = utcnow()
+        rows = []
+        for r in cur.fetchall():
+            is_open = r["recovered_at"] is None
+            secs = (now - r["first_failure_at"]).total_seconds() if is_open else r["duration_seconds"]
+            rows.append({
+                "id": r["id"], "device_id": r["device_id"], "device_name": r["device_name"],
+                "device_ip": r["device_ip"], "started": wib(r["first_failure_at"]),
+                "confirmed": wib(r["down_confirmed_at"]), "resolved": wib(r["recovered_at"]),
+                "duration": fmt_duration(secs) + (" (berlangsung)" if is_open else ""),
+                "open": is_open, "note": r["note"],
+            })
+    return rows, summary, {"ongoing": ongoing, "resolved": total - ongoing}.get(status, total)
+
+def device_series(did, rng):
+    """Data grafik. 1 jam dan 24 jam: per pemeriksaan. 7 hari: rata-rata per jam."""
+    hours = {"1h": 1, "24h": 24, "7d": 168}[rng]
+    now = utcnow()
+    since = now - timedelta(hours=hours)
+    ms = lambda dt: int(dt.replace(tzinfo=timezone.utc).timestamp() * 1000)
+    with connection() as conn, conn.cursor() as cur:
+        if rng == "7d":
+            cur.execute(
+                """SELECT FLOOR(UNIX_TIMESTAMP(checked_at) / 3600) * 3600 AS b,
+                          AVG(latency_avg_ms) AS lat, AVG(packet_loss_pct) AS loss,
+                          SUM(success = 0) AS fails
+                   FROM check_results WHERE device_id = %s AND checked_at >= %s
+                   GROUP BY b ORDER BY b""", (did, since))
+            points = [{
+                "t": int(r["b"]) * 1000,
+                "lat": round(float(r["lat"]), 2) if r["lat"] is not None else None,
+                "loss": round(float(r["loss"]), 1), "ok": int(r["fails"] or 0) == 0,
+            } for r in cur.fetchall()]
+        else:
+            cur.execute(
+                """SELECT checked_at, success, latency_avg_ms, packet_loss_pct
+                   FROM check_results WHERE device_id = %s AND checked_at >= %s
+                   ORDER BY checked_at LIMIT 2000""", (did, since))
+            points = [{
+                "t": ms(r["checked_at"]),
+                "lat": float(r["latency_avg_ms"]) if r["latency_avg_ms"] is not None else None,
+                "loss": r["packet_loss_pct"], "ok": bool(r["success"]),
+            } for r in cur.fetchall()]
+    return {"from": ms(since), "to": ms(now), "points": points}
+
+def device_stats(did, hours=24):
+    since = utcnow() - timedelta(hours=hours)
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT COUNT(*) AS n, AVG(packet_loss_pct) AS loss, SUM(success = 0) AS fails
+               FROM check_results WHERE device_id = %s AND checked_at >= %s""", (did, since))
+        r = cur.fetchone()
+    n = int(r["n"] or 0)
+    if not n:
+        return None
+    return {"checks": n, "avg_loss": round(float(r["loss"]), 1),
+            "success_rate": round(100 * (n - int(r["fails"] or 0)) / n, 1)}
+
+# ---------- pengaturan ----------
+SETTING_DEFAULTS = {
+    "default_interval_seconds": "300", "down_threshold": "3", "retry_interval_seconds": "60",
+    "down_recheck_seconds": "60", "ping_count": "4", "ping_timeout_ms": "2000",
+    "max_concurrency": "20", "heartbeat_stale_seconds": "120", "stale_multiplier": "3",
+    "detail_retention_days": "90", "audit_retention_days": "365",
+}
+
+def get_settings():
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT setting_key, setting_value FROM settings")
+        vals = {r["setting_key"]: r["setting_value"] for r in cur.fetchall()}
+    return {k: vals.get(k, d) for k, d in SETTING_DEFAULTS.items()}
+
+def save_settings(new, uid):
+    """new: {kunci: angka}. Mengembalikan {kunci: [lama, baru]} untuk yang berubah."""
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT setting_key, setting_value FROM settings")
+        old = {r["setting_key"]: r["setting_value"] for r in cur.fetchall()}
+        changes = {}
+        for k, v in new.items():
+            if old.get(k) != str(v):
+                changes[k] = [old.get(k, SETTING_DEFAULTS.get(k)), str(v)]
+                cur.execute(
+                    """INSERT INTO settings (setting_key, setting_value, updated_by)
+                       VALUES (%s, %s, %s) AS new
+                       ON DUPLICATE KEY UPDATE setting_value = new.setting_value,
+                                               updated_by = new.updated_by""",
+                    (k, str(v), uid))
+        return changes
+
+def app_info():
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT VERSION() AS v")
+        version = cur.fetchone()["v"]
+        cur.execute(
+            """SELECT table_name AS t, table_rows AS r,
+                      ROUND((data_length + index_length) / 1048576, 1) AS mb
+               FROM information_schema.tables WHERE table_schema = DATABASE()
+               ORDER BY (data_length + index_length) DESC""")
+        tables = cur.fetchall()
+        cur.execute("SELECT COUNT(*) AS n FROM devices")
+        devices = cur.fetchone()["n"]
+        cur.execute("SELECT COUNT(*) AS n FROM users")
+        users = cur.fetchone()["n"]
+        cur.execute("SELECT MIN(checked_at) AS t FROM check_results")
+        oldest = cur.fetchone()["t"]
+        cur.execute("SELECT last_beat_at, hostname, version FROM engine_heartbeat WHERE id = 1")
+        hb = cur.fetchone()
+    return {
+        "db_version": version, "tables": tables, "devices": devices, "users": users,
+        "oldest": wib(oldest),
+        "engine": {"host": hb["hostname"], "version": hb["version"],
+                   "beat": wib(hb["last_beat_at"])} if hb else None,
+    }

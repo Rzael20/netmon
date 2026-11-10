@@ -1,0 +1,135 @@
+{% extends "layout.html" %}
+{% from "_macros.html" import badge, check_table, incident_table %}
+{% block crumb %}Home / Devices / {{ dev.name }}{% endblock %}
+{% block heading %}{{ dev.name }}{% endblock %}
+{% block content %}
+{% set col = {'up':'#1E7B3A','down':'#B3261E'}.get(dev.status, '#6B7785') %}
+<div class="c">
+  <div class="hd">
+    <div class="bar">{{ badge(dev.status) }}<span class="m">{{ dev.description or 'Tanpa deskripsi' }}</span></div>
+    {% if user.role in ('admin', 'operator') %}<a class="btn" href="{{ url_for('device_edit', did=dev.id) }}">Edit Device</a>{% endif %}
+  </div>
+  <div class="cards" style="margin-top:14px">
+    <div><div class="k">IP Address</div>{{ dev.ip_address }}</div>
+    <div><div class="k">MAC Address</div>{{ dev.mac_address or 'Not set' }}</div>
+    <div><div class="k">Device Type</div>{{ dev.device_type }}</div>
+    <div><div class="k">Location</div>{{ dev.location or '–' }}</div>
+    <div><div class="k">Check Method</div>{{ dev.check_method|upper }}{% if dev.check_method == 'auto' and dev.last_method %} <span class="m">(terakhir: {{ dev.last_method|upper }})</span>{% endif %}{% if dev.tcp_port %} <span class="m">port {{ dev.tcp_port }}</span>{% endif %}</div>
+    <div><div class="k">Monitoring</div>{% if dev.is_active %}Enabled · setiap {{ dev.effective_interval }} detik{% else %}Disabled{% endif %}</div>
+  </div>
+</div>
+
+<div class="cards">
+  <div class="c" style="border-top:3px solid {{ col }}"><div class="k">Current Status</div>
+    <div class="n" style="font-size:20px;margin-top:6px">{{ badge(dev.status) }}</div>
+    {% if dev.status == 'down' %}<div class="m">Tidak merespons metode pemeriksaan; bisa juga karena ICMP diblokir.</div>{% endif %}</div>
+  <div class="c" style="border-top:3px solid #0E7C86"><div class="k">Current Latency</div>
+    <div class="n">{% if dev.latency_ms is not none %}{{ '%.1f'|format(dev.latency_ms) }} ms{% else %}–{% endif %}</div>
+    <div class="m">pemeriksaan terakhir</div></div>
+  <div class="c" style="border-top:3px solid #0E7C86"><div class="k">Packet Loss</div>
+    <div class="n">{% if dev.packet_loss is not none %}{{ dev.packet_loss }}%{% else %}–{% endif %}</div>
+    <div class="m">pemeriksaan terakhir{% if stats %} · rata-rata 24 jam: {{ stats.avg_loss }}% ({{ stats.checks }} pemeriksaan, {{ stats.success_rate }}% berhasil){% endif %}</div></div>
+  <div class="c" style="border-top:3px solid #0E7C86"><div class="k">Last Check</div>
+    <div class="n" style="font-size:16px;margin-top:8px">{{ dev.last_check_full or '–' }}</div></div>
+  <div class="c" style="border-top:3px solid #0E7C86"><div class="k">Last Connect</div>
+    <div class="n" style="font-size:16px;margin-top:8px">{{ dev.last_connect_full or '–' }}</div></div>
+</div>
+
+<div class="hd">
+  <h2 style="margin:0;font-size:15px">Grafik (WIB)</h2>
+  <span class="bar">
+    <button class="btn2" data-range="1h" type="button">1 jam</button>
+    <button class="btn" data-range="24h" type="button">24 jam</button>
+    <button class="btn2" data-range="7d" type="button">7 hari</button>
+  </span>
+</div>
+<div class="g2">
+  <div class="c"><h2>Latency History</h2><div id="ch-lat" class="m">Memuat…</div></div>
+  <div class="c"><h2>Packet Loss History</h2><div id="ch-loss" class="m">Memuat…</div></div>
+</div>
+
+<div class="c">
+  <div class="hd"><h2 style="margin:0">Monitoring History</h2>
+    <a class="lk" href="{{ url_for('history') }}?device={{ dev.id }}&from=&to=">Lihat semua</a></div>
+  {{ check_table(checks, False) }}
+</div>
+<div class="c">
+  <div class="hd"><h2 style="margin:0">Incident History</h2>
+    <a class="lk" href="{{ url_for('incidents') }}?device={{ dev.id }}&from=&to=">Lihat semua</a></div>
+  {{ incident_table(incidents, False) }}
+</div>
+
+<script>
+(function () {
+  const id = {{ dev.id }};
+  const $ = i => document.getElementById(i);
+  let range = '24h';
+  const W = 640, H = 170, L = 46, R = 10, T = 12, B = 26, PW = W - L - R, PH = H - T - B;
+  const tf = ms => new Date(ms).toLocaleString('id-ID', Object.assign(
+    { timeZone: 'Asia/Jakarta', hour12: false, hour: '2-digit', minute: '2-digit' },
+    range === '7d' ? { day: '2-digit', month: 'short' } : {}));
+  const X = (S, t) => L + (t - S.from) / (S.to - S.from) * PW;
+
+  function axes(S, top, unit, label) {
+    let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="' + label + '">';
+    s += '<g stroke="#E1E6ED"><path d="M' + L + ' ' + T + 'H' + (W - R) + 'M' + L + ' ' + (T + PH / 2) + 'H' + (W - R) + 'M' + L + ' ' + (T + PH) + 'H' + (W - R) + '"/></g>';
+    s += '<g fill="#5B6B7C" font-size="11">';
+    s += '<text x="0" y="' + (T + 4) + '">' + top + unit + '</text>';
+    s += '<text x="0" y="' + (T + PH / 2 + 4) + '">' + (top / 2) + unit + '</text>';
+    s += '<text x="0" y="' + (T + PH + 4) + '">0</text>';
+    s += '<text x="' + L + '" y="' + (H - 6) + '">' + tf(S.from) + '</text>';
+    s += '<text x="' + (L + PW / 2) + '" y="' + (H - 6) + '" text-anchor="middle">' + tf(S.from + (S.to - S.from) / 2) + '</text>';
+    s += '<text x="' + (W - R) + '" y="' + (H - 6) + '" text-anchor="end">' + tf(S.to) + '</text></g>';
+    return s;
+  }
+
+  function latency(S) {
+    const vals = S.points.map(p => p.lat).filter(v => v != null);
+    if (!vals.length) return '<span class="m">Belum ada data latency pada rentang ini.</span>';
+    const top = Math.max(1, Math.ceil(Math.max.apply(null, vals) * 1.2));
+    const Y = v => T + PH - (v / top) * PH;
+    const segs = []; let cur = [];
+    S.points.forEach(p => {
+      if (p.lat == null) { if (cur.length) segs.push(cur); cur = []; }
+      else cur.push([X(S, p.t), Y(p.lat)]);
+    });
+    if (cur.length) segs.push(cur);
+    let body = segs.map(sg => sg.length > 1
+      ? '<polyline fill="none" stroke="#0E7C86" stroke-width="2" points="' + sg.map(q => q[0].toFixed(1) + ',' + q[1].toFixed(1)).join(' ') + '"/>'
+      : '<circle cx="' + sg[0][0].toFixed(1) + '" cy="' + sg[0][1].toFixed(1) + '" r="2.5" fill="#0E7C86"/>').join('');
+    body += S.points.filter(p => !p.ok).map(p => '<circle cx="' + X(S, p.t).toFixed(1) + '" cy="' + (T + PH) + '" r="3" fill="#B3261E"/>').join('');
+    return axes(S, top, ' ms', 'Latency') + body + '</svg>' + '<div class="m">Titik merah di dasar grafik menandai pemeriksaan yang gagal.</div>';
+  }
+
+  function loss(S) {
+    if (!S.points.length) return '<span class="m">Belum ada data pemeriksaan pada rentang ini.</span>';
+    const bw = Math.max(1.5, Math.min(8, PW / S.points.length * 0.7));
+    const bars = S.points.map(p => {
+      const h = Math.max(p.loss > 0 ? 2 : 1, p.loss / 100 * PH);
+      return '<rect x="' + (X(S, p.t) - bw / 2).toFixed(1) + '" y="' + (T + PH - h).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + h.toFixed(1) + '" fill="' + (p.loss > 0 ? '#B3261E' : '#1E7B3A') + '"/>';
+    }).join('');
+    return axes(S, 100, '%', 'Packet loss') + bars + '</svg>';
+  }
+
+  async function load() {
+    try {
+      const r = await fetch('/api/devices/' + id + '/series?range=' + range);
+      if (r.status === 401) { location = '/login'; return; }
+      const S = await r.json();
+      $('ch-lat').innerHTML = latency(S);
+      $('ch-loss').innerHTML = loss(S);
+    } catch (e) {
+      $('ch-lat').textContent = 'Gagal memuat grafik.';
+    }
+  }
+
+  document.querySelectorAll('[data-range]').forEach(b => b.addEventListener('click', () => {
+    range = b.dataset.range;
+    document.querySelectorAll('[data-range]').forEach(x => { x.className = (x === b) ? 'btn' : 'btn2'; });
+    load();
+  }));
+  load();
+  setInterval(load, 60000);
+})();
+</script>
+{% endblock %}

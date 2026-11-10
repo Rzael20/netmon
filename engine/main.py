@@ -4,7 +4,8 @@ import socket
 import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-
+from datetime import datetime, timedelta, timezone
+from . import retention
 from . import config, db
 from .checks import arp_check, auto_check, icmp_check, tcp_check
 from .processor import process_result
@@ -58,6 +59,20 @@ async def settings_loop():
         except Exception:
             log.exception("Gagal memuat settings")
 
+   async def retention_loop():
+       """Setiap hari pukul 19.00 UTC (02.00 WIB)."""
+       while True:
+           now = datetime.now(timezone.utc)
+           nxt = now.replace(hour=19, minute=0, second=0, microsecond=0)
+           if nxt <= now:
+               nxt += timedelta(days=1)
+           await asyncio.sleep((nxt - now).total_seconds())
+           try:
+               res = await asyncio.to_thread(retention.run_detail_retention)
+               log.info("Retensi selesai: %s", res)
+           except Exception:
+               log.exception("Retensi gagal")
+
 async def run_check(dev):
     """Menjalankan pemeriksaan sesuai metode perangkat. Mengembalikan (hasil, metode_penentu)."""
     timeout = config.get_int("ping_timeout_ms")
@@ -91,7 +106,7 @@ async def main():
     await asyncio.to_thread(db.spread_overdue)
     sem = asyncio.Semaphore(config.get_int("max_concurrency"))
 
-    for coro in (heartbeat_loop(), settings_loop()):
+    for coro in (heartbeat_loop(), settings_loop(), retention_loop()):
         t = asyncio.create_task(coro)
         running.add(t)
         t.add_done_callback(running.discard)

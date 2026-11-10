@@ -1,3 +1,36 @@
 {% macro badge(s) -%}
 <span class="b {{ {'up':'up','down':'dn'}.get(s,'un') }}">{{ {'up':'UP','down':'DOWN','unknown':'UNKNOWN','maintenance':'NONAKTIF'}[s] }}</span>
 {%- endmacro %}
+
+{% macro check_table(rows, show_device=True) %}
+<div class="sc"><table style="min-width:{{ 960 if show_device else 700 }}px">
+  <thead><tr><th>Timestamp (WIB)</th>{% if show_device %}<th>Device</th><th>IP Address</th>{% endif %}<th>Method</th><th>Type</th><th>Result</th><th>Latency</th><th>Loss</th><th>Status</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr><td>{{ r.time }}</td>
+    {% if show_device %}<td><a href="{{ url_for('device_detail', did=r.device_id) }}">{{ r.name }}</a></td><td>{{ r.ip }}</td>{% endif %}
+    <td>{{ r.method|upper }}</td><td>{{ r.kind|capitalize }}</td>
+    <td><span class="b {{ 'up' if r.ok else 'dn' }}">{{ 'Success' if r.ok else 'Failed' }}</span></td>
+    <td>{% if r.latency_ms is not none %}{{ '%.1f'|format(r.latency_ms) }} ms{% else %}–{% endif %}</td>
+    <td>{{ r.loss }}%</td><td>{{ badge(r.status) }}</td></tr>
+  {% else %}
+  <tr><td colspan="9" class="m">Tidak ada data pemeriksaan pada filter ini.</td></tr>
+  {% endfor %}
+  </tbody></table></div>
+{% endmacro %}
+
+{% macro incident_table(rows, show_device=True) %}
+<div class="sc"><table style="min-width:{{ 1060 if show_device else 800 }}px">
+  <thead><tr><th>ID</th>{% if show_device %}<th>Device</th><th>IP Address</th>{% endif %}<th>Started At</th><th>DOWN Confirmed</th><th>Resolved At</th><th>Duration</th><th>Status</th><th>Note</th></tr></thead>
+  <tbody>
+  {% for i in rows %}
+  <tr><td>#{{ i.id }}</td>
+    {% if show_device %}<td>{% if i.device_id %}<a href="{{ url_for('device_detail', did=i.device_id) }}">{{ i.device_name }}</a>{% else %}{{ i.device_name }} <span class="m">(dihapus)</span>{% endif %}</td><td>{{ i.device_ip }}</td>{% endif %}
+    <td>{{ i.started }}</td><td>{{ i.confirmed }}</td><td>{{ i.resolved or '–' }}</td><td>{{ i.duration }}</td>
+    <td>{% if i.open %}<span class="b dn">Ongoing</span>{% else %}<span class="b up">Resolved</span>{% endif %}</td>
+    <td>{{ i.note or '–' }}</td></tr>
+  {% else %}
+  <tr><td colspan="9" class="m">Tidak ada insiden pada filter ini.</td></tr>
+  {% endfor %}
+  </tbody></table></div>
+{% endmacro %}

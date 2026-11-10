@@ -1,0 +1,46 @@
+{% extends "layout.html" %}
+{% block crumb %}Home / Settings{% endblock %}
+{% block heading %}Settings{% endblock %}
+{% block content %}
+<form method="post">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  {% for gid, title, note in groups %}
+  <div class="c">
+    <h2>{{ title }}</h2>
+    <p class="m">{{ note }}</p>
+    <div class="fg">
+      {% for key, label, lo, hi, help, grp in specs if grp == gid %}
+      <div><label for="{{ key }}">{{ label }}</label>
+        <input class="in" id="{{ key }}" name="{{ key }}" inputmode="numeric" value="{{ form[key] }}">
+        <div class="m">{{ help }} ({{ lo }}–{{ hi }})</div>
+        {% if errors[key] %}<div class="fe">{{ errors[key] }}</div>{% endif %}</div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+  <p><button class="btn" type="submit">Save Settings</button></p>
+</form>
+
+<div class="c">
+  <h2>Application Information</h2>
+  <div class="cards">
+    <div><div class="k">Database</div>MySQL {{ info.db_version }}</div>
+    <div><div class="k">Perangkat / Pengguna</div>{{ info.devices }} / {{ info.users }}</div>
+    <div><div class="k">Data pemeriksaan tertua</div>{{ info.oldest or '–' }}</div>
+    <div><div class="k">Engine</div>{% if info.engine %}{{ info.engine.host }} · v{{ info.engine.version }}<br><span class="m">heartbeat {{ info.engine.beat }}</span>{% else %}Belum pernah berjalan{% endif %}</div>
+  </div>
+  <div class="sc" style="margin-top:12px"><table style="min-width:420px">
+    <thead><tr><th>Tabel</th><th>Perkiraan baris</th><th>Ukuran (MB)</th></tr></thead>
+    <tbody>{% for t in info.tables %}<tr><td>{{ t.t }}</td><td>{{ t.r }}</td><td>{{ t.mb }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+</div>
+
+<div class="c">
+  <h2>Coming Later</h2>
+  <p class="m">Belum aktif pada versi ini: notifikasi Telegram atau Email, monitoring bandwidth dan trafik (SNMP), serta peta topologi.</p>
+</div>
+<div class="c">
+  <h2>Account Settings</h2>
+  <p><a class="lk" href="{{ url_for('account') }}">Ganti password akun Anda</a></p>
+</div>
+{% endblock %}
