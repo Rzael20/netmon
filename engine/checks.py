@@ -62,20 +62,6 @@ async def tcp_check(ip: str, port: int, timeout_ms: int = 2000) -> CheckResult:
     except (OSError, asyncio.TimeoutError):
         return CheckResult(False, None, None, None, 100)
 
-_MAC_RE = re.compile(r"\b([0-9a-f]{2}(?:-[0-9a-f]{2}){5})\b", re.IGNORECASE)
-
-async def _run(*args, timeout):
-    proc = await asyncio.create_subprocess_exec(
-        *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
-    )
-    try:
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-    except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
-        return ""
-    return out.decode(errors="ignore")
-
 def _arp_probe_sync(ip: str, count: int, timeout_ms: int) -> CheckResult:
     from scapy.all import ARP, Ether, srp
 
@@ -97,28 +83,43 @@ def _arp_probe_sync(ip: str, count: int, timeout_ms: int) -> CheckResult:
     return CheckResult(True, round(sum(latencies) / replies, 2),
                        round(min(latencies), 2), round(max(latencies), 2), loss)
 
-async def arp_check(
-    ip: str,
-    count: int = 4,
-    timeout_ms: int = 2000
-) -> CheckResult:
+async def arp_check(ip: str, count: int = 4, timeout_ms: int = 2000) -> CheckResult:
     address = ipaddress.ip_address(ip)
-
     if not isinstance(address, ipaddress.IPv4Address):
         raise ValueError("ARP hanya mendukung IPv4")
-
     if count < 1:
         raise ValueError("count harus minimal 1")
+    return await asyncio.to_thread(_arp_probe_sync, str(address), count, timeout_ms)
 
-    return await asyncio.to_thread(
-        _arp_probe_sync,
-        str(address),
-        count,
-        timeout_ms
-    )
+# Urutan Auto; ubah di sini bila ingin ICMP lebih dulu, misalnya ("icmp", "tcp", "arp")
+AUTO_ORDER = ("tcp", "icmp", "arp")
 
+async def auto_check(ip: str, tcp_port, ping_count: int, timeout_ms: int):
+    """Coba metode sesuai AUTO_ORDER, berhenti pada yang pertama berhasil.
+    Mengembalikan (hasil, metode_penentu). Jika semuanya gagal: hasil tahap terakhir."""
+    last = None
+    for m in AUTO_ORDER:
+        if m == "tcp":
+            if not tcp_port:
+                continue
+            res = await tcp_check(ip, tcp_port, timeout_ms)
+        elif m == "icmp":
+            res = await icmp_check(ip, ping_count, timeout_ms)
+        else:
+            res = await arp_check(ip, 2, timeout_ms)
+        last = (res, m)
+        if res.success:
+            return last
+    return last
 
 if __name__ == "__main__":
     import sys
-    fn = arp_check if len(sys.argv) > 2 and sys.argv[2] == "arp" else icmp_check
-    print(asyncio.run(fn(sys.argv[1])))
+    ip = sys.argv[1]
+    mode = sys.argv[2] if len(sys.argv) > 2 else "icmp"
+    if mode == "arp":
+        print(asyncio.run(arp_check(ip)))
+    elif mode == "auto":
+        port = int(sys.argv[3]) if len(sys.argv) > 3 else None
+        print(asyncio.run(auto_check(ip, port, 4, 2000)))
+    else:
+        print(asyncio.run(icmp_check(ip)))

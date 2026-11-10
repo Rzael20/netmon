@@ -27,13 +27,14 @@
     </select>
     <button class="btn2" type="submit">Filter</button>
   </form>
-  <div class="sc"><table style="min-width:1000px">
-    <thead><tr><th>Device Name</th><th>IP Address</th><th>Device Type</th><th>Location</th><th>MAC Address</th><th>Status</th><th>Latency</th><th>Last Check</th><th>Last Connect</th>{% if can_edit %}<th>Actions</th>{% endif %}</tr></thead>
+  <div class="sc"><table style="min-width:1100px">
+    <thead><tr><th>Device Name</th><th>IP Address</th><th>Device Type</th><th>Location</th><th>MAC Address</th><th>Status</th><th>Method</th><th>Latency</th><th>Last Check</th><th>Last Connect</th>{% if can_edit %}<th>Actions</th>{% endif %}</tr></thead>
     <tbody>
     {% for d in devices %}
     <tr>
       <td><b>{{ d.name }}</b></td><td>{{ d.ip_address }}</td><td>{{ d.device_type }}</td><td>{{ d.location or '–' }}</td>
       <td>{{ d.mac_address or '–' }}</td><td>{{ badge(d.status) }}</td>
+      <td>{{ d.check_method|upper }}{% if d.check_method == 'auto' and d.last_method %} <span class="m">via {{ d.last_method|upper }}</span>{% endif %}</td>
       <td>{% if d.latency_ms is not none %}{{ '%.1f'|format(d.latency_ms) }} ms{% else %}–{% endif %}</td>
       <td>{{ d.last_check_at or '–' }}</td><td>{{ d.last_connect_at or '–' }}</td>
       {% if can_edit %}<td>
@@ -45,7 +46,7 @@
       </td>{% endif %}
     </tr>
     {% else %}
-    <tr><td colspan="10" class="m">
+    <tr><td colspan="11" class="m">
       {% if q or st or tp %}Tidak ada perangkat yang cocok dengan filter.{% else %}Belum ada perangkat. {% if can_edit %}Klik “Add Device” atau “Import CSV” untuk memulai.{% endif %}{% endif %}
     </td></tr>
     {% endfor %}

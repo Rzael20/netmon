@@ -21,12 +21,15 @@
     <div><label for="mac">MAC Address (optional)</label><input class="in" id="mac" name="mac_address" value="{{ form.get('mac_address','') }}" placeholder="AA:BB:CC:DD:EE:FF">
       {% if errors.mac_address %}<div class="fe">{{ errors.mac_address }}</div>{% endif %}</div>
     <div><label for="cm">Check Method</label>
+      {% set cm = form.get('check_method', 'auto') %}
       <select class="in" id="cm" name="check_method">
-        <option value="icmp" {{ 'selected' if form.get('check_method','icmp') == 'icmp' }}>ICMP Ping</option>
-        <option value="tcp" {{ 'selected' if form.get('check_method') == 'tcp' }}>TCP Port (jika perangkat memblokir ping)</option>
-        <option value="arp" {{ 'selected' if form.get('check_method') == 'arp' }}>ARP (hanya perangkat satu subnet dengan server)</option>
-      </select></div>
-    <div><label for="port">TCP Port (wajib jika metode TCP)</label><input class="in" id="port" name="tcp_port" value="{{ form.get('tcp_port','') }}" placeholder="445">
+        <option value="auto" {{ 'selected' if cm == 'auto' }}>Auto: TCP → ICMP → ARP (disarankan)</option>
+        <option value="icmp" {{ 'selected' if cm == 'icmp' }}>ICMP Ping saja</option>
+        <option value="tcp" {{ 'selected' if cm == 'tcp' }}>TCP Port saja</option>
+        <option value="arp" {{ 'selected' if cm == 'arp' }}>ARP saja (satu segmen dengan server)</option>
+      </select>
+      {% if errors.check_method %}<div class="fe">{{ errors.check_method }}</div>{% endif %}</div>
+    <div><label for="port">TCP Port (wajib untuk TCP, opsional untuk Auto)</label><input class="in" id="port" name="tcp_port" value="{{ form.get('tcp_port','') }}" placeholder="445">
       {% if errors.tcp_port %}<div class="fe">{{ errors.tcp_port }}</div>{% endif %}</div>
     {% if user.role == 'admin' %}
     <div><label for="iv">Interval (detik, kosong = default)</label><input class="in" id="iv" name="interval_seconds" value="{{ form.get('interval_seconds','') }}" placeholder="300">

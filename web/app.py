@@ -344,19 +344,24 @@ def parse_device(src, is_admin, existing=None):
         else:
             err["mac_address"] = "Format MAC tidak valid (contoh AA:BB:CC:DD:EE:FF)."
 
-    d["check_method"] = (src.get("check_method") or "icmp").strip().lower()
-    if d["check_method"] not in ("icmp", "tcp", "arp"):
-        err["check_method"] = "Metode harus icmp, tcp, atau arp."
+    # Metode pemeriksaan: auto (TCP -> ICMP -> ARP), atau satu metode saja
+    d["check_method"] = (src.get("check_method") or "auto").strip().lower()
+    if d["check_method"] not in ("auto", "icmp", "tcp", "arp"):
+        err["check_method"] = "Metode harus auto, icmp, tcp, atau arp."
 
+    # Port TCP: wajib untuk metode tcp, opsional untuk auto
     d["tcp_port"] = None
-    if d["check_method"] == "tcp":
-        try:
-            p = int((src.get("tcp_port") or "").strip())
-            if not 1 <= p <= 65535:
-                raise ValueError
-            d["tcp_port"] = p
-        except ValueError:
-            err["tcp_port"] = "Port TCP wajib diisi (1–65535)."
+    if d["check_method"] in ("tcp", "auto"):
+        raw_port = (src.get("tcp_port") or "").strip()
+        if raw_port or d["check_method"] == "tcp":
+            try:
+                p = int(raw_port)
+                if not 1 <= p <= 65535:
+                    raise ValueError
+                d["tcp_port"] = p
+            except ValueError:
+                err["tcp_port"] = "Port TCP harus 1–65535" + (
+                    " (wajib untuk metode TCP)." if d["check_method"] == "tcp" else ".")
 
     if is_admin:
         iv = (src.get("interval_seconds") or "").strip()
@@ -398,7 +403,7 @@ def devices():
 @app.route("/devices/new", methods=["GET", "POST"])
 @login_required("admin", "operator")
 def device_new():
-    form, errors = {"check_method": "icmp", "is_active": "1"}, {}
+    form, errors = {"check_method": "auto", "is_active": "1"}, {}
     if request.method == "POST":
         form = request.form
         data, errors = parse_device(request.form, g.user["role"] == "admin")
@@ -468,7 +473,7 @@ def run_import(text):
         src = {"name": row.get("name") or "", "ip_address": row.get("ip") or "",
                "device_type": TYPE_MAP.get(ptype.lower(), ptype),
                "location": row.get("location") or "", "description": row.get("description") or "",
-               "check_method": (row.get("check_method") or "icmp"),
+               "check_method": (row.get("check_method") or "auto"),
                "tcp_port": row.get("port") or "", "interval_seconds": row.get("interval") or "",
                "is_active": "1"}
         data, errs = parse_device(src, is_admin)

@@ -84,14 +84,14 @@ def process_result(device_id: int, result, method: str, manual: bool = False):
             """UPDATE devices
                SET status = %s, consecutive_failures = %s, last_check_at = %s,
                    last_connect_at = %s, last_latency_ms = %s, last_packet_loss = %s,
-                   next_check_at = %s
+                   next_check_at = %s, last_method = %s
                WHERE id = %s""",
             (new_status, new_failures, now, last_connect, result.latency_avg_ms,
-             result.packet_loss_pct, next_check, device_id),
+             result.packet_loss_pct, next_check, method, device_id),
         )
 
         if manual:
             cur.execute("UPDATE devices SET manual_requested_at = NULL WHERE id = %s", (device_id,))
-        
+
         if new_status != old_status:
             log.info("%s (%s): %s -> %s", dev["name"], dev["ip_address"], old_status, new_status)

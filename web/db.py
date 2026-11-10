@@ -123,6 +123,7 @@ def _overview(cur):
             "id": r["id"], "name": r["name"], "ip_address": r["ip_address"],
             "device_type": r["device_type"], "location": r["location"] or "",
             "description": r["description"] or "", "mac_address": r["mac_address"],
+            "check_method": r["check_method"], "last_method": r["last_method"],
             "status": eff,
             "latency_ms": float(r["last_latency_ms"]) if r["last_latency_ms"] is not None else None,
             "packet_loss": r["last_packet_loss"],

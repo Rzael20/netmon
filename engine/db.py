@@ -15,6 +15,8 @@ def connection():
         autocommit=False,
         connect_timeout=10,
         init_command="SET time_zone = '+00:00'",  # sesi selalu UTC
+        read_timeout=30,
+        write_timeout=30,
     )
     try:
         yield conn
