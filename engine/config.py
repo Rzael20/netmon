@@ -20,6 +20,7 @@ SETTINGS = {
     "ping_count": "4",
     "ping_timeout_ms": "2000",
     "max_concurrency": "20",
+    "identity_refresh_hours": "0",
 }
 
 def get_int(key: str) -> int:

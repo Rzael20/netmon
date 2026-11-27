@@ -1,0 +1,242 @@
+
+{% extends "layout.html" %}
+
+{% block crumb %}Monitoring / Network Map{% endblock %}
+{% block heading %}Network Map{% endblock %}
+
+{% block content %}
+<div class="hd">
+  <div>
+    <div class="m">Visualisasi perangkat dan koneksi jaringan kantor</div>
+  </div>
+  <div class="bar">
+    <button class="btn2" id="nm-refresh" type="button">Refresh</button>
+    {% if user.role in ('admin', 'operator') %}
+    <button class="btn" id="nm-add-link" type="button">+ Tambah Koneksi</button>
+    {% endif %}
+  </div>
+</div>
+
+<div class="cards">
+  <div class="c">
+    <div class="k">Total Perangkat</div>
+    <div class="n" id="nm-total">0</div>
+  </div>
+  <div class="c">
+    <div class="k">Online</div>
+    <div class="n" id="nm-up">0</div>
+  </div>
+  <div class="c">
+    <div class="k">Offline</div>
+    <div class="n" id="nm-down">0</div>
+  </div>
+  <div class="c">
+    <div class="k">Total Koneksi</div>
+    <div class="n" id="nm-links">0</div>
+  </div>
+</div>
+
+<div class="c nm-map-card">
+  <div class="hd nm-toolbar">
+    <div class="bar">
+      <span class="b up">UP</span>
+      <span class="b dn">DOWN</span>
+      <span class="b un">UNKNOWN</span>
+    </div>
+    <div class="bar">
+      <button class="btn2" id="nm-fit" type="button">Fit View</button>
+      {% if user.role in ('admin', 'operator') %}
+      <span class="m"></span>
+      {% else %}
+      <span class="m">Mode hanya lihat</span>
+      {% endif %}
+    </div>
+  </div>
+
+  <div id="nm-cy" role="img" aria-label="Peta topologi jaringan"></div>
+  <div id="nm-message" class="m" role="status">Memuat topology...</div>
+</div>
+
+<div class="c">
+  <h2>Informasi Perangkat</h2>
+  <div id="nm-detail" class="m">Pilih perangkat pada peta untuk melihat detailnya.</div>
+</div>
+
+{% if user.role in ('admin', 'operator') %}
+<div class="c" id="nm-link-panel" hidden>
+  <div class="hd">
+    <h2 id="nm-form-title">Tambah Koneksi Manual</h2>
+    <button class="lk" id="nm-cancel" type="button">Tutup</button>
+  </div>
+
+  <form id="nm-link-form">
+    <input type="hidden" id="nm-link-id">
+    <div class="fg">
+      <div>
+        <label for="nm-source">Perangkat Sumber</label>
+        <select class="in" id="nm-source" required></select>
+      </div>
+      <div>
+        <label for="nm-target">Perangkat Tujuan</label>
+        <select class="in" id="nm-target" required></select>
+      </div>
+      <div>
+        <label for="nm-type">Jenis Koneksi</label>
+        <select class="in" id="nm-type">
+          <option value="ethernet">Ethernet</option>
+          <option value="fiber">Fiber Optic</option>
+          <option value="wireless">Wireless</option>
+          <option value="trunk">Trunk</option>
+          <option value="unknown">Unknown</option>
+        </select>
+      </div>
+      <div>
+        <label for="nm-status">Status Verifikasi</label>
+        <select class="in" id="nm-status">
+          <option value="confirmed">Confirmed</option>
+          <option value="unverified">Unverified</option>
+          <option value="stale">Stale</option>
+        </select>
+      </div>
+      <div>
+        <label for="nm-source-if">Interface Sumber</label>
+        <input class="in" id="nm-source-if" maxlength="100" placeholder="Contoh: Gi0/1">
+      </div>
+      <div>
+        <label for="nm-target-if">Interface Tujuan</label>
+        <input class="in" id="nm-target-if" maxlength="100" placeholder="Contoh: Gi0/24">
+      </div>
+      <div>
+        <label for="nm-notes">Catatan</label>
+        <input class="in" id="nm-notes" maxlength="2000">
+      </div>
+    </div>
+    <div class="bar" style="margin-top:16px">
+      <button class="btn" id="nm-save" type="submit">Simpan Koneksi</button>
+      <button class="btn2" id="nm-delete" type="button" hidden>Hapus Koneksi</button>
+      <span id="nm-form-message" class="m"></span>
+    </div>
+  </form>
+</div>
+<div id="nm-device-modal" class="nm-modal" hidden>
+  <div class="nm-modal-backdrop" data-close-device-modal></div>
+
+  <div class="nm-modal-dialog" role="dialog"
+       aria-modal="true" aria-labelledby="nm-device-title">
+
+    <div class="hd">
+      <h2 id="nm-device-title">Edit Perangkat</h2>
+      <button class="lk" id="nm-device-close" type="button">Tutup</button>
+    </div>
+
+    <form id="nm-device-form">
+      <input type="hidden" id="nm-device-id">
+
+      <div class="fg">
+        <div>
+          <label for="nm-device-name">Nama Perangkat</label>
+          <input class="in" id="nm-device-name" maxlength="100" required>
+        </div>
+
+        <div>
+          <label for="nm-device-ip">IP Address</label>
+          <input class="in" id="nm-device-ip" required>
+        </div>
+
+        <div>
+          <label for="nm-device-hostname">Hostname</label>
+          <input class="in" id="nm-device-hostname" maxlength="255">
+        </div>
+
+        <div>
+          <label for="nm-device-mac">MAC Address</label>
+          <input class="in" id="nm-device-mac"
+                 placeholder="AA:BB:CC:DD:EE:FF">
+        </div>
+
+        <div>
+          <label for="nm-device-type">Jenis Perangkat</label>
+          <select class="in" id="nm-device-type" required>
+            <option value="Router">Router</option>
+            <option value="Switch">Switch</option>
+            <option value="Access Point">Access Point</option>
+            <option value="Server">Server</option>
+            <option value="Client PC">Client PC</option>
+            <option value="Firewall">Firewall</option>
+            <option value="Other">Other</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="nm-device-location">Lokasi</label>
+          <input class="in" id="nm-device-location" maxlength="100">
+        </div>
+
+        <div>
+          <label for="nm-device-method">Metode Pemeriksaan</label>
+          <select class="in" id="nm-device-method">
+            <option value="auto">Auto</option>
+            <option value="icmp">ICMP</option>
+            <option value="tcp">TCP</option>
+            <option value="arp">ARP</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="nm-device-port">Port TCP</label>
+          <input class="in" id="nm-device-port"
+                 type="number" min="1" max="65535">
+        </div>
+
+        {% if user.role == 'admin' %}
+        <div>
+          <label for="nm-device-interval">Interval Pemeriksaan (detik)</label>
+          <input class="in" id="nm-device-interval"
+                 type="number" min="60" max="86400">
+        </div>
+        {% endif %}
+
+        <div>
+          <label for="nm-device-description">Deskripsi</label>
+          <textarea class="in" id="nm-device-description"
+                    maxlength="500" rows="3"></textarea>
+        </div>
+
+        <div>
+          <label>
+            <input type="checkbox" id="nm-device-active">
+            Perangkat Aktif
+          </label>
+        </div>
+      </div>
+
+      <div class="bar" style="margin-top:16px">
+        <button class="btn" id="nm-device-save" type="submit">
+          Simpan Perubahan
+        </button>
+
+        {% if user.role == 'admin' %}
+        <button class="btn2" id="nm-device-delete" type="button">
+          Hapus Perangkat
+        </button>
+        {% endif %}
+
+        <span id="nm-device-message" class="m" role="status"></span>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<div id="nm-config"
+     data-csrf="{{ csrf_token() }}"
+     data-editable="{{ 'true' if user.role in ('admin', 'operator') else 'false' }}"
+     data-admin="{{ 'true' if user.role == 'admin' else 'false' }}"
+     hidden></div>
+{% endblock %}
+
+{% block content_scripts %}
+<link rel="stylesheet" href="{{ url_for('static', filename='network_map.css') }}">
+<script src="https://unpkg.com/cytoscape@3.30.4/dist/cytoscape.min.js"></script>
+<script src="{{ url_for('static', filename='network_map.js') }}"></script>
+{% endblock %}

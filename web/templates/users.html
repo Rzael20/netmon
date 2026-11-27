@@ -2,10 +2,6 @@
 {% block crumb %}Home / User Management{% endblock %}
 {% block heading %}User Management{% endblock %}
 {% block content %}
-<div class="hd">
-  <span class="m">Kelola akun dan role pengguna. Setiap perubahan dicatat di audit log.</span>
-  <a class="btn" href="{{ url_for('user_new') }}">+ Add User</a>
-</div>
 <div class="bar">
   <span class="b un">Total {{ s.total }}</span><span class="b up">Active {{ s.active }}</span><span class="b un">Inactive {{ s.inactive }}</span>
 </div>
@@ -17,6 +13,7 @@
       {% for r in roles %}<option value="{{ r }}" {{ 'selected' if role == r }}>{{ r|capitalize }}</option>{% endfor %}
     </select>
     <button class="btn2" type="submit">Filter</button>
+    <a class="btn" href="{{ url_for('user_new') }}">+ Add User</a>
   </form>
   <div class="sc"><table style="min-width:820px">
     <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Account Status</th><th>Last Login</th><th>Created At</th><th>Actions</th></tr></thead>

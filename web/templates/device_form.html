@@ -10,6 +10,9 @@
       {% if errors.name %}<div class="fe">{{ errors.name }}</div>{% endif %}</div>
     <div><label for="ip">IP Address</label><input class="in" id="ip" name="ip_address" value="{{ form.get('ip_address','') }}" placeholder="192.168.1.1" required>
       {% if errors.ip_address %}<div class="fe">{{ errors.ip_address }}</div>{% endif %}</div>
+    <div><label for="host">Hostname (kosongkan agar terdeteksi otomatis)</label>
+      <input class="in" id="host" name="hostname" value="{{ form.get('hostname') or '' }}" maxlength="255">
+      {% if errors.hostname %}<div class="fe">{{ errors.hostname }}</div>{% endif %}</div>
     <div><label for="type">Device Type</label>
       <select class="in" id="type" name="device_type">
         <option value="">Pilih tipe</option>
@@ -18,7 +21,7 @@
       {% if errors.device_type %}<div class="fe">{{ errors.device_type }}</div>{% endif %}</div>
     <div><label for="loc">Location / Group</label><input class="in" id="loc" name="location" value="{{ form.get('location','') }}">
       {% if errors.location %}<div class="fe">{{ errors.location }}</div>{% endif %}</div>
-    <div><label for="mac">MAC Address (optional)</label><input class="in" id="mac" name="mac_address" value="{{ form.get('mac_address','') }}" placeholder="AA:BB:CC:DD:EE:FF">
+    <label for="mac">MAC Address (kosongkan agar terisi otomatis lewat ARP)</label>
       {% if errors.mac_address %}<div class="fe">{{ errors.mac_address }}</div>{% endif %}</div>
     <div><label for="cm">Check Method</label>
       {% set cm = form.get('check_method', 'auto') %}

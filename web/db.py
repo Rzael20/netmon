@@ -123,6 +123,10 @@ def _overview(cur):
             "id": r["id"], "name": r["name"], "ip_address": r["ip_address"],
             "device_type": r["device_type"], "location": r["location"] or "",
             "description": r["description"] or "", "mac_address": r["mac_address"],
+            "mac_source": r["mac_source"], "mac_observed": r["mac_observed"],
+            "mac_mismatch": bool(r["mac_address"] and r["mac_observed"]
+                                 and r["mac_address"] != r["mac_observed"]),
+            "hostname": r["hostname"], "hostname_source": r["hostname_source"],
             "check_method": r["check_method"], "last_method": r["last_method"],
             "tcp_port": r["tcp_port"], "is_active": r["is_active"],
             "effective_interval": r["interval_seconds"] or default_iv,
@@ -146,15 +150,26 @@ def dashboard_data():
         engine, devices, summary = _overview(cur)
 
         cur.execute(
-            """SELECT DATE_FORMAT(checked_at, '%Y-%m-%d %H:00:00') AS h,
-                      100 * SUM(success) / COUNT(*) AS pct
-               FROM check_results
-               WHERE checked_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
+            """SELECT h, 100 * AVG(dev_pct) AS pct
+               FROM (
+                   SELECT r.device_id,
+                          DATE_FORMAT(r.checked_at, '%Y-%m-%d %H:00:00') AS h,
+                          SUM(r.success) / COUNT(*) AS dev_pct
+                   FROM check_results r
+                   JOIN devices d ON d.id = r.device_id
+                   WHERE r.checked_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
+                     AND d.is_active = 1
+                   GROUP BY r.device_id, h
+               ) t
                GROUP BY h ORDER BY h""")
-        availability = [{
-            "t": _w(datetime.strptime(r["h"], "%Y-%m-%d %H:%M:%S")).strftime("%d/%m %H:%M"),
-            "pct": round(float(r["pct"]), 1)
-        } for r in cur.fetchall()]
+        availability = []
+        for r in cur.fetchall():
+            dt = datetime.strptime(r["h"], "%Y-%m-%d %H:%M:%S")   # UTC
+            availability.append({
+                "t": _w(dt).strftime("%d/%m %H:%M"),
+                "ts": int(dt.replace(tzinfo=timezone.utc).timestamp() * 1000),
+                "pct": round(float(r["pct"]), 1),
+            })
 
         cur.execute(
             """SELECT d.name, r.checked_at, r.success, r.latency_avg_ms, r.packet_loss_pct
@@ -185,8 +200,8 @@ def dashboard_data():
     }
 
 # ---------- CRUD perangkat ----------
-FIELDS = ["name", "ip_address", "device_type", "location", "description",
-          "mac_address", "check_method", "tcp_port", "interval_seconds", "is_active"]
+FIELDS = ["name", "hostname", "hostname_source", "ip_address", "device_type", "location", "description",
+          "mac_address", "mac_source", "check_method", "tcp_port", "interval_seconds", "is_active"]
 
 def get_device(did):
     with connection() as conn, conn.cursor() as cur:
@@ -202,7 +217,17 @@ def create_device(d):
             cur.execute(
                 f"INSERT INTO devices ({', '.join(FIELDS)}) VALUES ({', '.join(['%s'] * len(FIELDS))})",
                 [d[f] for f in FIELDS])
-            return cur.lastrowid
+
+            did = cur.lastrowid
+
+            # Jadwalkan deteksi identitas pertama untuk perangkat baru.
+            cur.execute(
+                "UPDATE devices SET identity_next_at = UTC_TIMESTAMP(3) WHERE id = %s",
+                (did,)
+            )
+
+            return did
+
     except pymysql.err.IntegrityError as e:
         if _is_dup(e):
             raise DuplicateIP()
@@ -231,6 +256,13 @@ def update_device(did, d):
                         else "Konfigurasi perangkat diubah")
                 _close_open_incident(cur, did, note)
             extra = ", status='unknown', consecutive_failures=0, next_check_at=NULL" if reset else ""
+            if "ip_address" in changes:   # IP berganti: dianggap perangkat baru, deteksi ulang sekali
+                extra += ", mac_observed=NULL, identity_checked_at=NULL"
+                if d["hostname_source"] != "manual":
+                    extra += ", hostname=NULL, hostname_source=NULL"
+            elif (("mac_address" in changes and d["mac_address"] is None)
+                  or ("hostname" in changes and d["hostname"] is None)):   # dikosongkan: deteksi ulang
+                extra += ", identity_checked_at=NULL"
             cur.execute(
                 f"UPDATE devices SET {', '.join(f + '=%s' for f in FIELDS)}{extra} WHERE id = %s",
                 [d[f] for f in FIELDS] + [did])
@@ -547,7 +579,7 @@ SETTING_DEFAULTS = {
     "default_interval_seconds": "300", "down_threshold": "3", "retry_interval_seconds": "60",
     "down_recheck_seconds": "60", "ping_count": "4", "ping_timeout_ms": "2000",
     "max_concurrency": "20", "heartbeat_stale_seconds": "120", "stale_multiplier": "3",
-    "detail_retention_days": "90", "audit_retention_days": "365",
+    "detail_retention_days": "90", "identity_refresh_hours": "0",
 }
 
 def get_settings():
@@ -597,3 +629,183 @@ def app_info():
         "engine": {"host": hb["hostname"], "version": hb["version"],
                    "beat": wib(hb["last_beat_at"])} if hb else None,
     }
+
+def request_identity(ids=None):
+    """Menandai perangkat agar dideteksi ulang oleh engine. ids=None: semua perangkat aktif."""
+    with connection() as conn, conn.cursor() as cur:
+        if ids is None:
+            cur.execute("UPDATE devices SET identity_checked_at = NULL WHERE is_active = 1")
+        else:
+            marks = ",".join(["%s"] * len(ids))
+            cur.execute(f"UPDATE devices SET identity_checked_at = NULL WHERE id IN ({marks})", ids)
+        return cur.rowcount
+
+# ---------- network topology ----------
+
+def get_topology():
+    """Mengambil seluruh perangkat, posisi node, dan koneksi topology."""
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT
+                   d.id, d.name, d.hostname, d.ip_address,
+                   d.device_type, d.location, d.mac_address,
+                   d.status, d.is_active, d.last_check_at,
+                   n.position_x, n.position_y
+               FROM devices d
+               LEFT JOIN topology_nodes n ON n.device_id = d.id
+               ORDER BY d.name"""
+        )
+        nodes = []
+        for r in cur.fetchall():
+            nodes.append({
+                "id": r["id"],
+                "name": r["name"],
+                "hostname": r["hostname"],
+                "ip_address": r["ip_address"],
+                "device_type": r["device_type"],
+                "location": r["location"],
+                "mac_address": r["mac_address"],
+                "status": r["status"],
+                "is_active": bool(r["is_active"]),
+                "last_check_at": wib(r["last_check_at"]),
+                "position_x": float(r["position_x"]) if r["position_x"] is not None else None,
+                "position_y": float(r["position_y"]) if r["position_y"] is not None else None,
+            })
+
+        cur.execute(
+            """SELECT id, source_device_id, target_device_id,
+                      link_type, link_origin, discovery_method,
+                      source_interface, target_interface,
+                      verification_status, notes, verified_at
+               FROM topology_links
+               ORDER BY id"""
+        )
+        links = [{
+            "id": r["id"],
+            "source_device_id": r["source_device_id"],
+            "target_device_id": r["target_device_id"],
+            "link_type": r["link_type"],
+            "link_origin": r["link_origin"],
+            "discovery_method": r["discovery_method"],
+            "source_interface": r["source_interface"],
+            "target_interface": r["target_interface"],
+            "verification_status": r["verification_status"],
+            "notes": r["notes"],
+            "verified_at": wib(r["verified_at"]),
+        } for r in cur.fetchall()]
+
+    return {"nodes": nodes, "links": links}
+
+
+def save_node_position(device_id, position_x, position_y):
+    """Menyimpan atau memperbarui posisi perangkat pada peta."""
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO topology_nodes
+                   (device_id, position_x, position_y)
+               VALUES (%s, %s, %s)
+               ON DUPLICATE KEY UPDATE
+                   position_x = VALUES(position_x),
+                   position_y = VALUES(position_y)""",
+            (device_id, position_x, position_y)
+        )
+        return cur.rowcount
+
+
+def add_topology_link(
+    source_device_id,
+    target_device_id,
+    link_type="unknown",
+    source_interface=None,
+    target_interface=None,
+    notes=None,
+):
+    """Menambahkan koneksi manual antara dua perangkat."""
+    if source_device_id == target_device_id:
+        raise ValueError("Perangkat sumber dan tujuan tidak boleh sama.")
+
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT id FROM topology_links
+               WHERE (source_device_id = %s AND target_device_id = %s)
+                  OR (source_device_id = %s AND target_device_id = %s)
+               LIMIT 1""",
+            (source_device_id, target_device_id,
+             target_device_id, source_device_id)
+        )
+        if cur.fetchone():
+            raise ValueError("Koneksi antara kedua perangkat sudah ada.")
+
+        cur.execute(
+            """INSERT INTO topology_links
+                   (source_device_id, target_device_id,
+                    link_type, link_origin, discovery_method,
+                    source_interface, target_interface,
+                    verification_status, notes, verified_at)
+               VALUES (%s, %s, %s, 'manual', 'manual',
+                       %s, %s, 'confirmed', %s, UTC_TIMESTAMP(3))""",
+            (source_device_id, target_device_id, link_type,
+             source_interface, target_interface, notes)
+        )
+        return cur.lastrowid
+
+
+def update_topology_link(
+    link_id,
+    source_device_id,
+    target_device_id,
+    link_type,
+    source_interface=None,
+    target_interface=None,
+    verification_status="confirmed",
+    notes=None,
+):
+    """Memperbarui koneksi manual. Koneksi otomatis tidak diubah fungsi ini."""
+    if source_device_id == target_device_id:
+        raise ValueError("Perangkat sumber dan tujuan tidak boleh sama.")
+
+    allowed_status = ("confirmed", "unverified", "stale")
+    if verification_status not in allowed_status:
+        raise ValueError("Status verifikasi tidak valid.")
+
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT id FROM topology_links
+               WHERE id <> %s
+                 AND ((source_device_id = %s AND target_device_id = %s)
+                   OR (source_device_id = %s AND target_device_id = %s))
+               LIMIT 1""",
+            (link_id, source_device_id, target_device_id,
+             target_device_id, source_device_id)
+        )
+        if cur.fetchone():
+            raise ValueError("Koneksi antara kedua perangkat sudah ada.")
+
+        cur.execute(
+            """UPDATE topology_links
+               SET source_device_id = %s,
+                   target_device_id = %s,
+                   link_type = %s,
+                   source_interface = %s,
+                   target_interface = %s,
+                   verification_status = %s,
+                   notes = %s,
+                   verified_at = IF(%s = 'confirmed',
+                                    UTC_TIMESTAMP(3), verified_at)
+               WHERE id = %s AND link_origin = 'manual'""",
+            (source_device_id, target_device_id, link_type,
+             source_interface, target_interface,
+             verification_status, notes, verification_status, link_id)
+        )
+        return cur.rowcount
+
+
+def delete_topology_link(link_id):
+    """Menghapus koneksi manual tanpa menghapus perangkat."""
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """DELETE FROM topology_links
+               WHERE id = %s AND link_origin = 'manual'""",
+            (link_id,)
+        )
+        return cur.rowcount

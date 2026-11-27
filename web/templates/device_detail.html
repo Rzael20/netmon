@@ -7,11 +7,16 @@
 <div class="c">
   <div class="hd">
     <div class="bar">{{ badge(dev.status) }}<span class="m">{{ dev.description or 'Tanpa deskripsi' }}</span></div>
-    {% if user.role in ('admin', 'operator') %}<a class="btn" href="{{ url_for('device_edit', did=dev.id) }}">Edit Device</a>{% endif %}
+    {% if user.role in ('admin', 'operator') %}<span class="bar">
+      <form class="inline" method="post" action="{{ url_for('device_identify', did=dev.id) }}">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn2" type="submit">Detect Hostname &amp; MAC</button></form>
+      <a class="btn" href="{{ url_for('device_edit', did=dev.id) }}">Edit Device</a></span>{% endif %}
   </div>
   <div class="cards" style="margin-top:14px">
     <div><div class="k">IP Address</div>{{ dev.ip_address }}</div>
-    <div><div class="k">MAC Address</div>{{ dev.mac_address or 'Not set' }}</div>
+    <div><div class="k">Hostname</div>{{ dev.hostname or '–' }}{% if dev.hostname_source %} <span class="m">({{ dev.hostname_source|upper }})</span>{% endif %}</div>
+    <div><div class="k">MAC Address</div>{{ dev.mac_address or 'Belum terdeteksi' }}{% if dev.mac_source == 'auto' %} <span class="m">(otomatis)</span>{% endif %}
+      {% if dev.mac_mismatch %}<div class="fe">Terdeteksi {{ dev.mac_observed }}, berbeda dari yang terdaftar.</div>{% endif %}</div>
     <div><div class="k">Device Type</div>{{ dev.device_type }}</div>
     <div><div class="k">Location</div>{{ dev.location or '–' }}</div>
     <div><div class="k">Check Method</div>{{ dev.check_method|upper }}{% if dev.check_method == 'auto' and dev.last_method %} <span class="m">(terakhir: {{ dev.last_method|upper }})</span>{% endif %}{% if dev.tcp_port %} <span class="m">port {{ dev.tcp_port }}</span>{% endif %}</div>

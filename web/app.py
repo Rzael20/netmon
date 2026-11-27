@@ -2,6 +2,7 @@ import csv
 import io
 import ipaddress
 import logging
+import math
 import os
 import secrets
 import string
@@ -371,8 +372,9 @@ SETTING_SPECS = [
      "Perangkat tanpa pemeriksaan selama kelipatan interval ini menjadi UNKNOWN.", "monitoring"),
     ("detail_retention_days", "Simpan data pemeriksaan detail (hari)", 7, 730,
      "Ringkasan harian tetap disimpan.", "retention"),
-    ("audit_retention_days", "Simpan audit log (hari)", 30, 3650,
-     "Pembersihan audit log dijalankan terpisah (lihat catatan retensi).", "retention"),
+    ("identity_refresh_hours", "Deteksi ulang hostname dan MAC (jam, 0 = hanya sekali)", 0, 168,
+     "0: dideteksi satu kali saat perangkat ditambahkan. Isi jam untuk deteksi ulang berkala, "
+     "berguna untuk menangkap MAC yang berubah.", "monitoring"),
 ]
 
 @app.route("/settings", methods=["GET", "POST"])
@@ -466,6 +468,7 @@ def parse_device(src, is_admin, existing=None):
             err[key] = f"Maksimal {mx} karakter."
         d[key] = v or None
 
+    # MAC: kosong = diisi otomatis oleh engine; diketik pengguna = manual (tidak ditimpa)
     raw = (src.get("mac_address") or "").strip()
     d["mac_address"] = None
     if raw:
@@ -474,13 +477,28 @@ def parse_device(src, is_admin, existing=None):
             d["mac_address"] = ":".join(h[i:i + 2] for i in range(0, 12, 2)).upper()
         else:
             err["mac_address"] = "Format MAC tidak valid (contoh AA:BB:CC:DD:EE:FF)."
+    if d["mac_address"] is None:
+        d["mac_source"] = None
+    elif existing and existing["mac_address"] == d["mac_address"]:
+        d["mac_source"] = existing["mac_source"] or "manual"   # tidak diubah: jangan ubah sumbernya
+    else:
+        d["mac_source"] = "manual"
 
-    # Metode pemeriksaan: auto (TCP -> ICMP -> ARP), atau satu metode saja
+    host = (src.get("hostname") or "").strip()
+    if len(host) > 255:
+        err["hostname"] = "Maksimal 255 karakter."
+    d["hostname"] = host or None
+    if d["hostname"] is None:
+        d["hostname_source"] = None
+    elif existing and existing["hostname"] == d["hostname"]:
+        d["hostname_source"] = existing["hostname_source"] or "manual"   # tidak diubah: sumber tetap
+    else:
+        d["hostname_source"] = "manual"
+
     d["check_method"] = (src.get("check_method") or "auto").strip().lower()
     if d["check_method"] not in ("auto", "icmp", "tcp", "arp"):
         err["check_method"] = "Metode harus auto, icmp, tcp, atau arp."
 
-    # Port TCP: wajib untuk metode tcp, opsional untuk auto
     d["tcp_port"] = None
     if d["check_method"] in ("tcp", "auto"):
         raw_port = (src.get("tcp_port") or "").strip()
@@ -585,6 +603,23 @@ def device_delete(did):
     flash(f"Perangkat {row['name']} dihapus.", "success")
     return redirect(url_for("devices"))
 
+@app.route("/devices/<int:did>/identify", methods=["POST"])
+@login_required("admin", "operator")
+def device_identify(did):
+    db.get_device(did) or abort(404)
+    db.request_identity([did])
+    audit("device.identify", "success", g.user, object_type="device", object_id=str(did))
+    flash("Deteksi hostname dan MAC dijadwalkan. Hasilnya muncul dalam beberapa detik.", "success")
+    return redirect(url_for("device_detail", did=did))
+
+@app.route("/devices/identify-all", methods=["POST"])
+@login_required("admin", "operator")
+def devices_identify_all():
+    n = db.request_identity(None)
+    audit("device.identify", "success", g.user, object_type="device", details={"count": n})
+    flash(f"Deteksi hostname dan MAC dijadwalkan ulang untuk semua perangkat aktif.", "success")
+    return redirect(url_for("devices"))
+
 # ---------- impor CSV ----------
 def run_import(text):
     first = text.splitlines()[0] if text.strip() else ""
@@ -603,6 +638,7 @@ def run_import(text):
         ptype = (row.get("type") or "Other").strip()
         src = {"name": row.get("name") or "", "ip_address": row.get("ip") or "",
                "device_type": TYPE_MAP.get(ptype.lower(), ptype),
+               "mac_address": row.get("mac") or "", "hostname": row.get("hostname") or "",
                "location": row.get("location") or "", "description": row.get("description") or "",
                "check_method": (row.get("check_method") or "auto"),
                "tcp_port": row.get("port") or "", "interval_seconds": row.get("interval") or "",
@@ -649,6 +685,345 @@ def device_import_template():
             "Office PC 01,192.168.6.11,Client PC,Lantai 1,PC staf,tcp,445,\n")
     return Response(body, mimetype="text/csv",
                     headers={"Content-Disposition": "attachment; filename=devices_template.csv"})
+
+
+# ---------- network mapping ----------
+
+@app.route("/network-map")
+@login_required()
+def network_map():
+    return render_template(
+        "network_map.html",
+        user=g.user,
+        active="network-map"
+    )
+
+
+@app.route("/api/topology")
+@login_required()
+def api_topology():
+    return jsonify(db.get_topology())
+
+@app.route("/api/devices/<int:did>", methods=["GET"])
+@login_required("admin", "operator")
+def api_device_detail(did):
+    dev = db.get_device(did)
+
+    if not dev:
+        return jsonify(message="Perangkat tidak ditemukan."), 404
+
+    fields = (
+        "id",
+        "name",
+        "ip_address",
+        "hostname",
+        "mac_address",
+        "device_type",
+        "location",
+        "description",
+        "check_method",
+        "tcp_port",
+        "interval_seconds",
+        "is_active",
+    )
+
+    return jsonify(device={key: dev.get(key) for key in fields})
+
+
+@app.route("/api/devices/<int:did>", methods=["PUT"])
+@login_required("admin", "operator")
+def api_device_update(did):
+    dev = db.get_device(did)
+
+    if not dev:
+        return jsonify(message="Perangkat tidak ditemukan."), 404
+
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return jsonify(message="Format data tidak valid."), 400
+
+    parsed, errors = parse_device(
+        data,
+        g.user["role"] == "admin",
+        existing=dev
+    )
+
+    if errors:
+        return jsonify(
+            message="Periksa kembali data perangkat.",
+            errors=errors
+        ), 400
+
+    try:
+        changes = db.update_device(did, parsed)
+    except db.DuplicateIP:
+        return jsonify(message="IP address sudah dipakai perangkat lain."), 409
+    except Exception:
+        log.exception("Gagal memperbarui perangkat melalui Network Map")
+        return jsonify(message="Gagal memperbarui perangkat."), 500
+
+    if changes is None:
+        return jsonify(message="Perangkat tidak ditemukan."), 404
+
+    audit(
+        "device.update",
+        "success",
+        g.user,
+        object_type="device",
+        object_id=str(did),
+        details=changes
+    )
+
+    return jsonify(message="Perangkat berhasil diperbarui.")
+
+
+@app.route("/api/devices/<int:did>", methods=["DELETE"])
+@login_required("admin")
+def api_device_delete(did):
+    try:
+        row = db.delete_device(did)
+    except Exception:
+        log.exception("Gagal menghapus perangkat melalui Network Map")
+        return jsonify(message="Gagal menghapus perangkat."), 500
+
+    if not row:
+        return jsonify(message="Perangkat tidak ditemukan."), 404
+
+    audit(
+        "device.delete",
+        "success",
+        g.user,
+        object_type="device",
+        object_id=str(did),
+        details={
+            "name": row["name"],
+            "ip": row["ip_address"]
+        }
+    )
+
+    return jsonify(message="Perangkat berhasil dihapus.")
+
+def _topology_json():
+    return request.get_json(silent=True) or {}
+
+
+def _topology_int(value):
+    if isinstance(value, bool):
+        raise ValueError
+    result = int(value)
+    if result <= 0:
+        raise ValueError
+    return result
+
+
+def _topology_text(value, max_length, field, required=False):
+    if value is None:
+        value = ""
+    if not isinstance(value, str):
+        raise ValueError(f"{field} harus berupa teks.")
+    value = value.strip()
+    if required and not value:
+        raise ValueError(f"{field} wajib diisi.")
+    if len(value) > max_length:
+        raise ValueError(f"{field} maksimal {max_length} karakter.")
+    return value or None
+
+
+@app.route("/api/topology/nodes/position", methods=["POST"])
+@login_required("admin", "operator")
+def api_topology_node_position():
+    data = _topology_json()
+
+    try:
+        device_id = _topology_int(data.get("device_id"))
+        x = float(data.get("x"))
+        y = float(data.get("y"))
+
+        if not math.isfinite(x) or not math.isfinite(y):
+            raise ValueError
+        if abs(x) > 100000 or abs(y) > 100000:
+            raise ValueError
+    except (ValueError, TypeError, OverflowError):
+        return jsonify(message="ID perangkat atau posisi tidak valid."), 400
+
+    try:
+        db.save_node_position(device_id, x, y)
+    except Exception:
+        log.exception("Gagal menyimpan posisi node")
+        return jsonify(message="Gagal menyimpan posisi perangkat."), 500
+
+    audit(
+        "topology.node_position",
+        "success",
+        g.user,
+        object_type="device",
+        object_id=str(device_id),
+        details={"x": x, "y": y}
+    )
+    return jsonify(message="Posisi perangkat berhasil disimpan.")
+
+
+@app.route("/api/topology/links", methods=["POST"])
+@login_required("admin", "operator")
+def api_topology_link_create():
+    data = _topology_json()
+
+    try:
+        source_id = _topology_int(data.get("source_device_id"))
+        target_id = _topology_int(data.get("target_device_id"))
+
+        link_type = _topology_text(
+            data.get("link_type", "unknown"), 30, "Jenis koneksi", True
+        )
+        source_interface = _topology_text(
+            data.get("source_interface"), 100, "Interface sumber"
+        )
+        target_interface = _topology_text(
+            data.get("target_interface"), 100, "Interface tujuan"
+        )
+        notes = _topology_text(data.get("notes"), 2000, "Catatan")
+
+        if source_id == target_id:
+            raise ValueError("Perangkat sumber dan tujuan tidak boleh sama.")
+
+    except (ValueError, TypeError) as exc:
+        return jsonify(message=str(exc) or "Data koneksi tidak valid."), 400
+
+    try:
+        link_id = db.add_topology_link(
+            source_id,
+            target_id,
+            link_type,
+            source_interface,
+            target_interface,
+            notes
+        )
+    except ValueError as exc:
+        return jsonify(message=str(exc)), 400
+    except Exception:
+        log.exception("Gagal menambahkan koneksi topology")
+        return jsonify(message="Gagal menambahkan koneksi."), 500
+
+    audit(
+        "topology.link_create",
+        "success",
+        g.user,
+        object_type="topology_link",
+        object_id=str(link_id),
+        details={
+            "source_device_id": source_id,
+            "target_device_id": target_id,
+            "link_type": link_type
+        }
+    )
+    return jsonify(message="Koneksi berhasil ditambahkan.", id=link_id), 201
+
+
+@app.route("/api/topology/links/<int:link_id>", methods=["PUT"])
+@login_required("admin", "operator")
+def api_topology_link_update(link_id):
+    data = _topology_json()
+
+    existing = next(
+        (link for link in db.get_topology()["links"]
+         if link["id"] == link_id),
+        None
+    )
+
+    if not existing:
+        return jsonify(message="Koneksi tidak ditemukan."), 404
+    if existing["link_origin"] != "manual":
+        return jsonify(message="Koneksi otomatis tidak dapat diedit."), 403
+
+    try:
+        source_id = _topology_int(data.get("source_device_id"))
+        target_id = _topology_int(data.get("target_device_id"))
+
+        link_type = _topology_text(
+            data.get("link_type"), 30, "Jenis koneksi", True
+        )
+        source_interface = _topology_text(
+            data.get("source_interface"), 100, "Interface sumber"
+        )
+        target_interface = _topology_text(
+            data.get("target_interface"), 100, "Interface tujuan"
+        )
+        verification_status = data.get(
+            "verification_status", "confirmed"
+        )
+        notes = _topology_text(data.get("notes"), 2000, "Catatan")
+
+        if source_id == target_id:
+            raise ValueError("Perangkat sumber dan tujuan tidak boleh sama.")
+        if verification_status not in ("confirmed", "unverified", "stale"):
+            raise ValueError("Status verifikasi tidak valid.")
+
+    except (ValueError, TypeError) as exc:
+        return jsonify(message=str(exc) or "Data koneksi tidak valid."), 400
+
+    try:
+        updated = db.update_topology_link(
+            link_id,
+            source_id,
+            target_id,
+            link_type,
+            source_interface,
+            target_interface,
+            verification_status,
+            notes
+        )
+    except ValueError as exc:
+        return jsonify(message=str(exc)), 400
+    except Exception:
+        log.exception("Gagal memperbarui koneksi topology")
+        return jsonify(message="Gagal memperbarui koneksi."), 500
+
+    if not updated:
+        return jsonify(message="Koneksi tidak berubah atau tidak ditemukan."), 409
+
+    audit(
+        "topology.link_update",
+        "success",
+        g.user,
+        object_type="topology_link",
+        object_id=str(link_id)
+    )
+    return jsonify(message="Koneksi berhasil diperbarui.")
+
+
+@app.route("/api/topology/links/<int:link_id>", methods=["DELETE"])
+@login_required("admin", "operator")
+def api_topology_link_delete(link_id):
+    existing = next(
+        (link for link in db.get_topology()["links"]
+         if link["id"] == link_id),
+        None
+    )
+
+    if not existing:
+        return jsonify(message="Koneksi tidak ditemukan."), 404
+    if existing["link_origin"] != "manual":
+        return jsonify(message="Koneksi otomatis tidak dapat dihapus."), 403
+
+    try:
+        deleted = db.delete_topology_link(link_id)
+    except Exception:
+        log.exception("Gagal menghapus koneksi topology")
+        return jsonify(message="Gagal menghapus koneksi."), 500
+
+    if not deleted:
+        return jsonify(message="Koneksi gagal dihapus."), 409
+
+    audit(
+        "topology.link_delete",
+        "success",
+        g.user,
+        object_type="topology_link",
+        object_id=str(link_id)
+    )
+    return jsonify(message="Koneksi berhasil dihapus.")
+
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)

@@ -1,3 +1,4 @@
+import os
 import asyncio
 import ipaddress
 import re
@@ -62,19 +63,40 @@ async def tcp_check(ip: str, port: int, timeout_ms: int = 2000) -> CheckResult:
     except (OSError, asyncio.TimeoutError):
         return CheckResult(False, None, None, None, 100)
 
-def _arp_probe_sync(ip: str, count: int, timeout_ms: int) -> CheckResult:
-    from scapy.all import ARP, Ether, srp
+def _sendarp_once(ip: str):
+    """Satu permintaan ARP lewat API Windows (iphlpapi.SendARP). Tanpa Npcap.
+    Mengembalikan (berhasil, ms). Batas tunggu ditentukan Windows (sekitar 3 detik)."""
+    import ctypes
+    import socket
+    import struct
+    from ctypes import wintypes
 
-    timeout = timeout_ms / 1000
+    buf = ctypes.create_string_buffer(8)
+    size = wintypes.ULONG(6)
+    dest = struct.unpack("=L", socket.inet_aton(ip))[0]
+    t0 = time.perf_counter()
+    rc = ctypes.windll.iphlpapi.SendARP(dest, 0, buf, ctypes.byref(size))
+    return rc == 0 and size.value == 6, (time.perf_counter() - t0) * 1000
+
+def _arp_probe_sync(ip: str, count: int, timeout_ms: int) -> CheckResult:
     latencies = []
-    for _ in range(count):
-        answered, _unanswered = srp(
-            Ether(dst="ff:ff:ff:ff:ff:ff") / ARP(pdst=ip),
-            timeout=timeout, verbose=False,
-        )
-        if answered:
-            sent, received = answered[0]
-            latencies.append(max((received.time - sent.sent_time) * 1000, 0.0))
+    if os.name == "nt":
+        # timeout_ms tidak dipakai di Windows: SendARP punya batas tunggu sendiri
+        for _ in range(count):
+            ok, ms = _sendarp_once(ip)
+            if ok:
+                latencies.append(ms)
+    else:
+        from scapy.all import ARP, Ether, srp
+        timeout = timeout_ms / 1000
+        for _ in range(count):
+            answered, _unanswered = srp(
+                Ether(dst="ff:ff:ff:ff:ff:ff") / ARP(pdst=ip),
+                timeout=timeout, verbose=False,
+            )
+            if answered:
+                sent, received = answered[0]
+                latencies.append(max((received.time - sent.sent_time) * 1000, 0.0))
 
     replies = len(latencies)
     loss = round((count - replies) * 100 / count)

@@ -5,8 +5,11 @@
 {% block content %}
 {% set can_edit = user.role in ('admin','operator') %}
 <div class="hd">
-  <span class="m">Checks run every 5 minutes. A device is DOWN after 3 consecutive failed checks.</span>
-  {% if can_edit %}<span class="bar"><a class="btn2" href="{{ url_for('device_import') }}">Import CSV</a><a class="btn" href="{{ url_for('device_new') }}">+ Add Device</a></span>{% endif %}
+  <span class="m">A device is DOWN after consecutive failed checks. MAC dan hostname terdeteksi otomatis oleh engine.</span>
+  {% if can_edit %}<span class="bar">
+    <form class="inline" method="post" action="{{ url_for('devices_identify_all') }}">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn2" type="submit">Detect All</button></form>
+    <a class="btn2" href="{{ url_for('device_import') }}">Import CSV</a><a class="btn" href="{{ url_for('device_new') }}">+ Add Device</a></span>{% endif %}
 </div>
 <div class="bar">
   <span class="b un">Total {{ summary.total }}</span><span class="b up">UP {{ summary.up }}</span>
@@ -27,13 +30,15 @@
     </select>
     <button class="btn2" type="submit">Filter</button>
   </form>
-  <div class="sc"><table style="min-width:1100px">
-    <thead><tr><th>Device Name</th><th>IP Address</th><th>Device Type</th><th>Location</th><th>MAC Address</th><th>Status</th><th>Method</th><th>Latency</th><th>Last Check</th><th>Last Connect</th>{% if can_edit %}<th>Actions</th>{% endif %}</tr></thead>
+  <div class="sc"><table style="min-width:1250px">
+    <thead><tr><th>Device Name</th><th>Hostname</th><th>IP Address</th><th>Device Type</th><th>Location</th><th>MAC Address</th><th>Status</th><th>Method</th><th>Latency</th><th>Last Check</th><th>Last Connect</th>{% if can_edit %}<th>Actions</th>{% endif %}</tr></thead>
     <tbody>
     {% for d in devices %}
     <tr>
-      <td><b><a href="{{ url_for('device_detail', did=d.id) }}">{{ d.name }}</a></b></td><td>{{ d.ip_address }}</td><td>{{ d.device_type }}</td><td>{{ d.location or '–' }}</td>
-      <td>{{ d.mac_address or '–' }}</td><td>{{ badge(d.status) }}</td>
+      <td><b><a href="{{ url_for('device_detail', did=d.id) }}">{{ d.name }}</a></b></td>
+      <td>{{ d.hostname or '–' }}</td><td>{{ d.ip_address }}</td><td>{{ d.device_type }}</td><td>{{ d.location or '–' }}</td>
+      <td>{{ d.mac_address or '–' }}{% if d.mac_source == 'auto' %} <span class="m">auto</span>{% endif %}{% if d.mac_mismatch %} <span class="b dn" title="MAC terdeteksi: {{ d.mac_observed }}">Berbeda</span>{% endif %}</td>
+      <td>{{ badge(d.status) }}</td>
       <td>{{ d.check_method|upper }}{% if d.check_method == 'auto' and d.last_method %} <span class="m">via {{ d.last_method|upper }}</span>{% endif %}</td>
       <td>{% if d.latency_ms is not none %}{{ '%.1f'|format(d.latency_ms) }} ms{% else %}–{% endif %}</td>
       <td>{{ d.last_check_at or '–' }}</td><td>{{ d.last_connect_at or '–' }}</td>
@@ -46,7 +51,7 @@
       </td>{% endif %}
     </tr>
     {% else %}
-    <tr><td colspan="11" class="m">
+    <tr><td colspan="12" class="m">
       {% if q or st or tp %}Tidak ada perangkat yang cocok dengan filter.{% else %}Belum ada perangkat. {% if can_edit %}Klik “Add Device” atau “Import CSV” untuk memulai.{% endif %}{% endif %}
     </td></tr>
     {% endfor %}

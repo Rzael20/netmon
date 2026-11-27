@@ -3,17 +3,20 @@
   if (!root) return;
   const $ = id => document.getElementById(id);
   const CSRF = root.dataset.csrf;
+  const MAX_WAIT_MS = 120000;
   const el = (t, x, c) => { const e = document.createElement(t); if (x != null) e.textContent = x; if (c) e.className = c; return e; };
   const BADGE = { up: ['UP', 'up'], down: ['DOWN', 'dn'], unknown: ['UNKNOWN', 'un'] };
   const badge = s => { const [t, c] = BADGE[s] || BADGE.unknown; return el('span', t, 'b ' + c); };
-  let devices = [], shown = [], selected = new Set(), running = false;
+  let devices = [], shown = [], selected = new Set(), running = false, runId = 0;
 
   function msg(t, err) { const m = $('mc-msg'); m.textContent = t; m.style.color = err ? '#B3261E' : ''; }
   function buttons() {
     $('mc-all').disabled = running;
     $('mc-run').disabled = running || selected.size === 0;
     $('mc-run').textContent = 'Check Selected (' + selected.size + ')';
+    $('mc-stop').hidden = !running;
   }
+  function setRunning(v) { running = v; buttons(); }
 
   function renderList() {
     const q = $('mc-q').value.toLowerCase(), box = $('mc-list');
@@ -49,10 +52,17 @@
   $('mc-clear').addEventListener('click', () => { selected.clear(); renderList(); buttons(); });
   $('mc-all').addEventListener('click', () => start('all'));
   $('mc-run').addEventListener('click', () => start([...selected]));
+  $('mc-stop').addEventListener('click', () => {
+    runId++;                      // hentikan pemantauan; engine tetap menyelesaikan pemeriksaannya
+    setRunning(false);
+    msg('Berhenti menunggu. Pemeriksaan tetap berjalan di engine, hasilnya muncul di dashboard.');
+  });
 
   async function start(ids) {
     if (running) return;
-    running = true; buttons(); msg('Mengirim permintaan…');
+    const myRun = ++runId;
+    setRunning(true);
+    msg('Mengirim permintaan…');
     let data;
     try {
       const r = await fetch('/api/check-now', {
@@ -63,45 +73,63 @@
       data = await r.json();
       if (!r.ok) throw new Error(data.message || 'Permintaan gagal.');
     } catch (e) {
-      running = false; buttons(); msg(e.message || 'Tidak dapat menghubungi server.', true); return;
+      if (myRun === runId) { setRunning(false); msg(e.message || 'Tidak dapat menghubungi server.', true); }
+      return;
     }
 
     const skip = new Map(data.skipped.map(s => [s.id, s.reason]));
     const all = data.requested.concat([...skip.keys()]);
-    if (!all.length) { running = false; buttons(); msg('Tidak ada perangkat yang diperiksa.'); return; }
-    msg('Memeriksa ' + data.requested.length + ' perangkat…' + (skip.size ? ' (' + skip.size + ' dilewati)' : ''));
+    if (!all.length) { setRunning(false); msg('Tidak ada perangkat yang diperiksa.'); return; }
+    const total = data.requested.length;
     $('mc-res-wrap').hidden = false;
     const t0 = Date.now();
 
-    const tick = async () => {
-      let d = null;
-      try {
-        d = await (await fetch('/api/check-status?ids=' + all.join(',') + '&since=' + encodeURIComponent(data.since))).json();
-      } catch (e) { /* coba lagi pada putaran berikut */ }
-      let pending = 0, okc = 0, bad = 0;
-      const body = $('mc-res');
-      body.replaceChildren();
-      ((d && d.devices) || []).forEach(x => {
-        const tr = el('tr');
-        const cell = c => { const td = el('td'); if (c instanceof Node) td.appendChild(c); else td.textContent = c; tr.appendChild(td); };
-        let res;
-        if (skip.has(x.id)) res = skip.get(x.id) + ' (hasil terakhir)';
-        else if (!x.done) { res = 'Checking…'; pending++; }
-        else if (x.packet_loss === 100) {
-          bad++;
-          res = x.status === 'down' ? 'No response' : 'No response (' + x.failures + '/' + d.threshold + ')';
-        } else { okc++; res = 'Responded'; }
-        cell(x.name); cell(x.ip_address); cell(res); cell(badge(x.status));
-        cell(x.latency_ms == null ? '–' : x.latency_ms.toFixed(1) + ' ms');
-        cell(x.packet_loss == null ? '–' : x.packet_loss + '%');
-        body.appendChild(tr);
-      });
-      if (pending && Date.now() - t0 < 120000) { setTimeout(tick, 2000); return; }
-      running = false; buttons();
-      msg(pending ? 'Sebagian belum selesai; hasilnya akan muncul di dashboard setelah engine selesai.'
-                  : 'Selesai: ' + okc + ' merespons, ' + bad + ' tidak merespons.');
+    const finish = (text, err) => {
+      if (myRun !== runId) return;
+      setRunning(false);
+      msg(text, err);
       if (typeof load === 'function') load();
     };
+
+    const tick = async () => {
+      if (myRun !== runId) return;           // dihentikan atau diganti permintaan baru
+      const secs = Math.round((Date.now() - t0) / 1000);
+      try {
+        const r = await fetch('/api/check-status?ids=' + all.join(',') + '&since=' + encodeURIComponent(data.since));
+        if (r.status === 401) { location = '/login'; return; }
+        const d = await r.json();
+        if (!d.devices) throw new Error('respons tidak lengkap');
+        let pending = 0, okc = 0, bad = 0;
+        const body = $('mc-res');
+        body.replaceChildren();
+        d.devices.forEach(x => {
+          const tr = el('tr');
+          const cell = c => { const td = el('td'); if (c instanceof Node) td.appendChild(c); else td.textContent = c; tr.appendChild(td); };
+          let res;
+          if (skip.has(x.id)) res = skip.get(x.id) + ' (hasil terakhir)';
+          else if (!x.done) { res = 'Checking…'; pending++; }
+          else if (x.packet_loss === 100) {
+            bad++;
+            res = x.status === 'down' ? 'No response' : 'No response (' + x.failures + '/' + d.threshold + ')';
+          } else { okc++; res = 'Responded'; }
+          cell(x.name); cell(x.ip_address); cell(res); cell(badge(x.status));
+          cell(x.latency_ms == null ? '–' : x.latency_ms.toFixed(1) + ' ms');
+          cell(x.packet_loss == null ? '–' : x.packet_loss + '%');
+          body.appendChild(tr);
+        });
+        if (!pending) { finish('Selesai dalam ' + secs + ' detik: ' + okc + ' merespons, ' + bad + ' tidak merespons.'); return; }
+        if (Date.now() - t0 > MAX_WAIT_MS) {
+          finish(pending + ' perangkat belum selesai setelah ' + secs + ' detik. Pemeriksaan masih berjalan; '
+                 + 'jika terus macet, cek logs/engine.log.', true);
+          return;
+        }
+        msg('Memeriksa ' + total + ' perangkat… ' + (total - pending) + ' selesai · ' + secs + ' detik');
+      } catch (e) {
+        if (Date.now() - t0 > MAX_WAIT_MS) { finish('Gagal membaca hasil pemeriksaan.', true); return; }
+      }
+      setTimeout(tick, 2000);
+    };
+    msg('Memeriksa ' + total + ' perangkat… 0 selesai');
     setTimeout(tick, 1500);
   }
 })();
