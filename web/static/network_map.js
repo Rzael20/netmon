@@ -112,6 +112,17 @@
     parent.appendChild(item);
   }
 
+  function clearDetail() {
+    const panel = $("nm-detail");
+    if (!panel) return;
+
+    panel.replaceChildren();
+
+    const hint = document.createElement("p");
+    hint.textContent = "Klik perangkat atau koneksi pada peta untuk melihat detailnya.";
+    panel.appendChild(hint);
+  }
+
   function showDeviceDetail(device) {
     const panel = $("nm-detail");
     if (!panel) return;
@@ -134,6 +145,95 @@
     addDetailItem(grid, "Pemeriksaan Terakhir", device.last_check_at);
 
     panel.append(title, grid);
+
+    if (editable) {
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "btn2";
+      edit.textContent = "Edit Perangkat";
+      edit.style.marginTop = "12px";
+      edit.addEventListener("click", () => openDeviceModal(device.id));
+      panel.appendChild(edit);
+    }
+  }
+
+  function showLinkDetail(link) {
+    const panel = $("nm-detail");
+    if (!panel) return;
+
+    panel.replaceChildren();
+
+    const title = document.createElement("h3");
+    title.textContent = "Informasi Koneksi";
+
+    const source = state.devicesById.get(String(link.source_device_id));
+    const target = state.devicesById.get(String(link.target_device_id));
+
+    const grid = document.createElement("div");
+    grid.className = "nm-detail-grid";
+
+    addDetailItem(grid, "Perangkat Sumber", source?.name || source?.ip_address);
+    addDetailItem(grid, "Perangkat Tujuan", target?.name || target?.ip_address);
+    addDetailItem(grid, "Jenis Koneksi", link.link_type);
+    addDetailItem(grid, "Asal Koneksi", link.link_origin);
+    addDetailItem(grid, "Metode Penemuan", link.discovery_method);
+    addDetailItem(grid, "Interface Sumber", link.source_interface);
+    addDetailItem(grid, "Interface Tujuan", link.target_interface);
+    addDetailItem(grid, "Status Verifikasi", link.verification_status);
+    addDetailItem(grid, "Catatan", link.notes);
+
+    panel.append(title, grid);
+
+    if (editable && link.link_origin === "manual") {
+      const actions = document.createElement("div");
+      actions.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;";
+
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "btn2";
+      edit.textContent = "Edit Koneksi";
+      edit.addEventListener("click", () => openLinkForm(link));
+
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn2";
+      del.textContent = "Hapus Koneksi";
+      del.style.color = "#B3261E";
+      del.style.borderColor = "#B3261E";
+      del.addEventListener("click", () => deleteLinkById(link.id, del));
+
+      actions.append(edit, del);
+      panel.appendChild(actions);
+    } else if (link.link_origin !== "manual") {
+      const note = document.createElement("p");
+      note.textContent = "Koneksi hasil deteksi otomatis tidak dapat diedit atau dihapus manual.";
+      note.style.marginTop = "12px";
+      panel.appendChild(note);
+    }
+  }
+
+  async function deleteLinkById(linkId, button) {
+    if (!editable || !linkId) return;
+
+    if (!window.confirm("Yakin ingin menghapus koneksi ini?\n\nPerangkat tidak ikut terhapus.")) {
+      return;
+    }
+
+    if (button) button.disabled = true;
+
+    try {
+      await api(`/api/topology/links/${encodeURIComponent(linkId)}`, {
+        method: "DELETE"
+      });
+
+      clearDetail();
+      await loadTopology();
+      setMessage("Koneksi berhasil dihapus.");
+    } catch (error) {
+      setMessage(`Gagal menghapus koneksi: ${error.message}`);
+    } finally {
+      if (button) button.disabled = false;
+    }
   }
 
   // ---------- Device edit modal ----------
@@ -284,44 +384,6 @@
       setDeviceMessage(`Gagal menghapus: ${error.message}`);
     } finally {
       button.disabled = false;
-    }
-  }
-
-  function showLinkDetail(link) {
-    const panel = $("nm-detail");
-    if (!panel) return;
-
-    panel.replaceChildren();
-
-    const title = document.createElement("h3");
-    title.textContent = "Informasi Koneksi";
-
-    const source = state.devicesById.get(String(link.source_device_id));
-    const target = state.devicesById.get(String(link.target_device_id));
-
-    const grid = document.createElement("div");
-    grid.className = "nm-detail-grid";
-
-    addDetailItem(grid, "Perangkat Sumber", source?.name || source?.ip_address);
-    addDetailItem(grid, "Perangkat Tujuan", target?.name || target?.ip_address);
-    addDetailItem(grid, "Jenis Koneksi", link.link_type);
-    addDetailItem(grid, "Asal Koneksi", link.link_origin);
-    addDetailItem(grid, "Metode Penemuan", link.discovery_method);
-    addDetailItem(grid, "Interface Sumber", link.source_interface);
-    addDetailItem(grid, "Interface Tujuan", link.target_interface);
-    addDetailItem(grid, "Status Verifikasi", link.verification_status);
-    addDetailItem(grid, "Catatan", link.notes);
-
-    panel.append(title, grid);
-
-    if (editable && link.link_origin === "manual") {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "btn2";
-      button.textContent = "Edit Koneksi";
-      button.style.marginTop = "12px";
-      button.addEventListener("click", () => openLinkForm(link));
-      panel.appendChild(button);
     }
   }
 
@@ -499,6 +561,17 @@
           }
         },
         {
+          selector: "node:selected",
+          style: {
+            "shape": "round-rectangle",
+            "background-color": "#2563EB",
+            "background-opacity": 0.12,
+            "border-width": 2,
+            "border-color": "#2563EB",
+            "border-opacity": 1
+          }
+        },
+        {
           selector: "edge",
           style: {
             "width": 3,
@@ -583,6 +656,13 @@
       }
     });
 
+    // Klik area kosong: batalkan pilihan dan kosongkan panel
+    state.cy.on("tap", event => {
+      if (event.target === state.cy) clearDetail();
+    });
+
+    state.cy.on("select unselect", updateToolbar);
+
     if (editable) {
       state.cy.on("dragfree", "node", async event => {
         const node = event.target;
@@ -633,6 +713,8 @@
     updateStatistics(nodes, links);
     populateDeviceOptions(nodes);
   }
+
+  updateToolbar();
 
   async function loadTopology() {
     setMessage("Memuat topologi jaringan...");
@@ -861,6 +943,218 @@
       refreshing = false;
     }
   }
+
+  // ---------- Toolbar samping (gaya Photoshop) ----------
+
+  const TOOLBAR_KEY = "nm-toolbar-collapsed";
+
+  const TOOL_ICONS = {
+    collapse: '<svg viewBox="0 0 24 24"><path d="M6 11l6-6 6 6M6 19l6-6 6 6"/></svg>',
+    addDevice: '<svg viewBox="0 0 24 24"><rect x="2" y="6" width="13" height="9" rx="1.5"/><path d="M6 19h5M8.5 15v4M19 3v6M16 6h6"/></svg>',
+    remove: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3"/></svg>',
+    fit: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>'
+  };
+
+  function selectedTarget() {
+    if (!state.cy) return null;
+
+    const selected = state.cy.elements(":selected");
+    if (selected.length !== 1) return null;
+
+    const item = selected[0];
+    if (item.isNode()) {
+      return { type: "device", id: item.data("deviceId"), name: item.data("name") };
+    }
+    return { type: "link", id: item.data("linkId"), origin: item.data("link_origin") };
+  }
+
+  function updateToolbar() {
+    const button = $("nm-tool-delete");
+    if (!button) return;
+
+    const target = selectedTarget();
+    let enabled = false;
+    let hint = "Hapus: pilih perangkat atau koneksi dulu";
+
+    if (target && target.type === "device") {
+      enabled = config.dataset.admin === "true";
+      hint = enabled
+        ? `Hapus perangkat "${target.name}"`
+        : "Hapus perangkat hanya untuk Administrator";
+    } else if (target && target.type === "link") {
+      enabled = target.origin === "manual";
+      hint = enabled
+        ? "Hapus koneksi terpilih"
+        : "Koneksi otomatis tidak dapat dihapus";
+    }
+
+    button.disabled = !enabled;
+    button.title = hint;
+    button.setAttribute("aria-label", hint);
+  }
+
+  async function deleteDeviceById(deviceId, name) {
+    if (config.dataset.admin !== "true" || !deviceId) return;
+
+    const confirmed = window.confirm(
+      `Yakin ingin menghapus perangkat "${name}"?\n\n` +
+      "Koneksi dan posisinya di peta ikut terhapus. Tindakan ini tidak dapat dibatalkan.\n" +
+      "Jika riwayatnya masih diperlukan, nonaktifkan saja lewat Edit Perangkat."
+    );
+    if (!confirmed) return;
+
+    try {
+      const result = await api(
+        `/api/devices/${encodeURIComponent(deviceId)}`,
+        { method: "DELETE" }
+      );
+
+      clearDetail();
+      await loadTopology();
+      setMessage(result.message || "Perangkat berhasil dihapus.");
+    } catch (error) {
+      setMessage(`Gagal menghapus perangkat: ${error.message}`);
+    }
+  }
+
+  function deleteSelected() {
+    const target = selectedTarget();
+    if (!target) return;
+
+    if (target.type === "device") {
+      deleteDeviceById(target.id, target.name);
+    } else if (target.origin === "manual") {
+      deleteLinkById(target.id, null);
+    }
+  }
+
+  function makeToolButton(id, title, icon, onClick, extraClass) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = id;
+    button.className = "nmx-tool" + (extraClass ? " " + extraClass : "");
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    button.innerHTML = icon;
+    button.addEventListener("click", onClick);
+    return button;
+  }
+
+  function makeSeparator() {
+    const line = document.createElement("div");
+    line.className = "nmx-sep";
+    return line;
+  }
+
+  function setToolbarCollapsed(collapsed) {
+    const toolbar = $("nmx-toolbar");
+    const toggle = $("nm-tool-toggle");
+    if (!toolbar || !toggle) return;
+
+    toolbar.classList.toggle("is-collapsed", collapsed);
+
+    const label = collapsed ? "Tampilkan toolbar" : "Sembunyikan toolbar";
+    toggle.title = label;
+    toggle.setAttribute("aria-label", label);
+    toggle.setAttribute("aria-expanded", String(!collapsed));
+
+    try {
+      localStorage.setItem(TOOLBAR_KEY, collapsed ? "1" : "0");
+    } catch (_) {
+      // Penyimpanan browser bisa dinonaktifkan; abaikan.
+    }
+  }
+
+  // Legenda lama (badge UP/DOWN/UNKNOWN di atas peta) disembunyikan,
+  // diganti legenda baru di bawah peta.
+  function hideOldLegend() {
+    const names = new Set(["UP", "DOWN", "UNKNOWN"]);
+
+    document.querySelectorAll("span, div, small, b, strong, li").forEach(el => {
+      if (el.closest(".nmx-legend")) return;
+      if (el.children.length === 0 && names.has(el.textContent.trim().toUpperCase())) {
+        el.style.display = "none";
+      }
+    });
+  }
+
+  function buildLegend(stage) {
+    hideOldLegend();
+
+    const legend = document.createElement("div");
+    legend.className = "nmx-legend";
+    legend.setAttribute("aria-label", "Legenda status");
+
+    [["up", "UP"], ["down", "DOWN"], ["unknown", "UNKNOWN"]].forEach(([key, text]) => {
+      const item = document.createElement("span");
+      item.className = `nmx-legend-item nmx-legend-${key}`;
+      item.textContent = text;
+      legend.appendChild(item);
+    });
+
+    stage.insertAdjacentElement("afterend", legend);
+  }
+
+  function buildToolbar() {
+    // Bungkus area peta supaya toolbar bisa diletakkan di atasnya
+    const stage = document.createElement("div");
+    stage.className = "nmx-stage";
+    container.parentNode.insertBefore(stage, container);
+    stage.appendChild(container);
+
+    const toolbar = document.createElement("div");
+    toolbar.id = "nmx-toolbar";
+    toolbar.className = "nmx-toolbar";
+    toolbar.setAttribute("role", "toolbar");
+    toolbar.setAttribute("aria-label", "Alat Network Map");
+
+    const toggle = makeToolButton(
+      "nm-tool-toggle",
+      "Sembunyikan toolbar",
+      TOOL_ICONS.collapse,
+      () => setToolbarCollapsed(!toolbar.classList.contains("is-collapsed")),
+      "nmx-tool-toggle"
+    );
+
+    const tools = document.createElement("div");
+    tools.className = "nmx-tools";
+
+    if (editable) {
+      tools.append(
+        makeSeparator(),
+        makeToolButton("nm-tool-add", "Tambah perangkat", TOOL_ICONS.addDevice,
+          () => { window.location.href = "/devices/new"; }),
+        makeToolButton("nm-tool-delete", "Hapus: pilih perangkat atau koneksi dulu",
+          TOOL_ICONS.remove, deleteSelected, "nmx-tool-danger")
+      );
+    }
+
+    tools.append(
+      makeSeparator(),
+      makeToolButton("nm-tool-fit", "Fit View", TOOL_ICONS.fit,
+        () => { if (state.cy) state.cy.fit(undefined, 45); })
+    );
+
+    toolbar.append(toggle, tools);
+    stage.appendChild(toolbar);
+
+    // Tombol Fit View lama di header disembunyikan (sudah pindah ke toolbar)
+    const oldFit = $("nm-fit");
+    if (oldFit) oldFit.style.display = "none";
+
+    buildLegend(stage);
+
+    let collapsed = false;
+    try {
+      collapsed = localStorage.getItem(TOOLBAR_KEY) === "1";
+    } catch (_) {
+      // abaikan
+    }
+    setToolbarCollapsed(collapsed);
+    updateToolbar();
+  }
+
+  buildToolbar();
 
   $("nm-refresh")?.addEventListener("click", loadTopology);
 

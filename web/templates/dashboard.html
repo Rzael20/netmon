@@ -51,8 +51,18 @@
 <div class="cards" id="cards"></div>
 <div class="g2">
   <div class="c">
-    <h2>Device Availability</h2>
-    <div class="m">Last 24 hours, % of successful checks</div>
+    <div class="hd">
+      <h2 style="margin:0">Device Availability</h2>
+      <select class="in" id="av-window" aria-label="Rentang waktu">
+        <option value="15m">15 menit terakhir</option>
+        <option value="30m">30 menit terakhir</option>
+        <option value="1h">1 jam terakhir</option>
+        <option value="6h">6 jam terakhir</option>
+        <option value="1d">1 hari terakhir</option>
+        <option value="7d">7 hari terakhir</option>
+      </select>
+    </div>
+    <div class="m" id="av-sub"></div>
     <div id="avail"></div>
   </div>
   <div class="c">
@@ -132,37 +142,47 @@
     const lg = $('legend'); lg.replaceChildren();
     [['up', s.up], ['down', s.down], ['unknown', s.unknown]].forEach(([k, n]) => { const r = el('div', null, 'rw'); r.style.border = '0'; r.appendChild(badge(k)); r.appendChild(el('span', n + (n === 1 ? ' device' : ' devices'))); lg.appendChild(r); });
   }
-  function avail(a) {
-    const box = $('avail');
-    if (a.length < 2) { box.textContent = 'Belum cukup data pemeriksaan.'; box.className = 'm'; return; }
+
+  const WIB = 7 * 3600000, p2 = n => String(n).padStart(2, '0');
+  const stepLabel = ms => { const m = ms / 60000; return m < 60 ? m + ' menit' : (m / 60) + ' jam'; };
+  function avail(S) {
+    const box = $('avail'), pts = S.points || [];
+    if (!pts.length) { box.textContent = 'Belum ada data pemeriksaan pada rentang ini.'; box.className = 'm'; return; }
     box.className = '';
-    const HR = 3600000, L = 40, R = 548, T = 20, B = 140;
-    const end = Math.floor(Date.now() / HR) * HR + HR, start = end - 24 * HR;
-    const X = t => L + (R - L) * Math.min(Math.max((t - start) / (end - start), 0), 1);
-    const Y = v => T + (100 - v) / 100 * (B - T);
-    const p2 = n => String(n).padStart(2, '0');
-    const fmt = t => { const d = new Date(t + 7 * HR); return p2(d.getUTCDate()) + '/' + p2(d.getUTCMonth() + 1) + ' ' + p2(d.getUTCHours()) + ':00'; };
-    const pts = a.filter(p => p.ts != null);
+    const B = S.step_ms, from = S.from_ms, to = S.to_ms, span = to - from;
+    const L = 40, R = 548, T = 20, BT = 140;
+    const X = t => L + (R - L) * (t - from) / span;
+    const Y = v => T + (100 - v) / 100 * (BT - T);
+    const full = pts.filter(p => !p.partial), part = pts.filter(p => p.partial);
     const segs = []; let cur = [];
-    pts.forEach((p, i) => { if (i && p.ts - pts[i - 1].ts > 1.5 * HR) { segs.push(cur); cur = []; } cur.push(p); });
-    segs.push(cur);
+    full.forEach((p, i) => { if (i && p.ts - full[i - 1].ts > 1.5 * B) { segs.push(cur); cur = []; } cur.push(p); });
+    if (cur.length) segs.push(cur);
     const pt = p => X(p.ts).toFixed(1) + ',' + Y(p.pct).toFixed(1);
     let shapes = '';
     segs.forEach(s => {
       if (s.length < 2) return;
-      shapes += `<polygon fill="#0E7C86" fill-opacity=".12" points="${X(s[0].ts).toFixed(1)},${B} ${s.map(pt).join(' ')} ${X(s[s.length - 1].ts).toFixed(1)},${B}"/>`;
+      shapes += `<polygon fill="#0E7C86" fill-opacity=".12" points="${X(s[0].ts).toFixed(1)},${BT} ${s.map(pt).join(' ')} ${X(s[s.length - 1].ts).toFixed(1)},${BT}"/>`;
       shapes += `<polyline fill="none" stroke="#0E7C86" stroke-width="2" points="${s.map(pt).join(' ')}"/>`;
     });
-    const dots = pts.map(p => `<circle cx="${X(p.ts).toFixed(1)}" cy="${Y(p.pct).toFixed(1)}" r="3" fill="#0E7C86"><title>${p.t} WIB: ${p.pct}%</title></circle>`).join('');
+    const r = full.length > 120 ? 2 : 3;
+    const tip = p => `${p.t} WIB: ${p.pct}% UP (${p.up} dari ${p.devices} perangkat)` + (p.partial ? ` · data tidak lengkap (${Math.round(p.coverage * 100)}%)` : '');
+    const dots = full.map(p => `<circle cx="${X(p.ts).toFixed(1)}" cy="${Y(p.pct).toFixed(1)}" r="${r}" fill="#0E7C86"><title>${tip(p)}</title></circle>`).join('') +
+      part.map(p => `<circle cx="${X(p.ts).toFixed(1)}" cy="${Y(p.pct).toFixed(1)}" r="${r}" fill="#fff" stroke="#8B96A1" stroke-width="1.5"><title>${tip(p)}</title></circle>`).join('');
     const lines = [0, 25, 50, 75, 100].map(v => `<path d="M${L} ${Y(v)}H560"/>`).join('');
     const ylab = [0, 25, 50, 75, 100].map(v => `<text x="0" y="${Y(v) + 4}">${v}%</text>`).join('');
-    const xlab = [0, 6, 12, 18, 24].map((h, i) => `<text x="${i === 0 ? L : i === 4 ? 560 : X(start + h * HR).toFixed(1)}" y="164" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}">${fmt(start + h * HR)}</text>`).join('');
-    box.innerHTML = `<svg viewBox="0 0 560 170" width="100%" role="img" aria-label="Ketersediaan 24 jam terakhir"><g stroke="#E1E6ED">${lines}</g><g fill="#5B6B7C" font-size="11">${ylab}${xlab}</g>${shapes}${dots}</svg>`;
+    const xlab = [0, 1, 2, 3, 4].map(i => {
+      const t = from + span * i / 4, d = new Date(t + WIB);
+      const dm = p2(d.getUTCDate()) + '/' + p2(d.getUTCMonth() + 1), hm = p2(d.getUTCHours()) + ':' + p2(d.getUTCMinutes());
+      const txt = span >= 7 * 86400000 ? dm : span >= 86400000 ? dm + ' ' + hm : hm;
+      return `<text x="${X(t).toFixed(1)}" y="164" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}">${txt}</text>`;
+    }).join('');
+    box.innerHTML = `<svg viewBox="0 0 560 170" width="100%" role="img" aria-label="Ketersediaan perangkat"><g stroke="#E1E6ED">${lines}</g><g fill="#5B6B7C" font-size="11">${ylab}${xlab}</g>${shapes}${dots}</svg>`;
   }
+
   function render(d) {
     const e = $('engine'); e.textContent = 'Engine: ' + (d.engine.stale ? 'TIDAK AKTIF' : 'aktif') + (d.engine.last_beat_at ? ' (terakhir ' + d.engine.last_beat_at + ' WIB)' : '');
     e.className = 'b ' + (d.engine.stale ? 'dn' : 'up');
-    cards(d.summary); donut(d.summary); avail(d.availability);
+    cards(d.summary); donut(d.summary);
     fill('att', d.attention.map(x => {
       const a = el('a', 'View Detail', 'lk'); a.href = '/devices/' + x.id;
       return [x.name, x.ip_address, x.device_type, badge(x.status), x.last_check_at, a];
@@ -181,7 +201,24 @@
       render(await r.json()); $('upd').textContent = 'Checks run every 5 minutes · Page updated ' + new Date().toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta' }) + ' WIB';
     } catch (e) { $('upd').textContent = 'Gagal memuat data'; }
   }
-  load(); setInterval(load, 30000);
+  const AV = { window: '1d' };
+  try { const s = localStorage.getItem('av-window'); if (s) AV.window = s; } catch (e) { }
+  $('av-window').value = AV.window;
+  if (!$('av-window').value) { AV.window = '1d'; $('av-window').value = '1d'; }
+  async function loadAvail() {
+    try {
+      const r = await fetch('/api/dashboard/availability?window=' + AV.window);
+      if (r.status === 401) { location = '/login'; return; }
+      if (!r.ok) throw new Error('gagal');
+      avail(await r.json());
+    } catch (e) { $('avail').textContent = 'Gagal memuat grafik.'; $('avail').className = 'm'; }
+  }
+  $('av-window').addEventListener('change', e => {
+    AV.window = e.target.value;
+    try { localStorage.setItem('av-window', AV.window); } catch (e2) { }
+    loadAvail();
+  });
+  load(); loadAvail(); setInterval(() => { load(); loadAvail(); }, 30000);
 </script>
 <script src="{{ url_for('static', filename='manual.js') }}"></script>
 {% endblock %}

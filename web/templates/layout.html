@@ -2,38 +2,62 @@
 {% block body %}
 <div class="app">
   <nav class="sb">
-    <div class="lg"><img src="{{ url_for('static', filename='logo-hardo-putih2.png') }}" alt=""><span>Office Network Monitoring</span></div>
+    <div class="lg"><img src="{{ url_for('static', filename='logo-hardo-putih2.png') }}" alt=""><span>Office Network
+        Monitoring</span></div>
     <a class="ni {{ 'on' if active == 'dashboard' }}" href="{{ url_for('dashboard') }}" aria-label="Dashboard">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z"/></svg><span>Dashboard</span></a>
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z" />
+      </svg><span>Dashboard</span></a>
     <a class="ni {{ 'on' if active == 'devices' }}" href="{{ url_for('devices') }}" aria-label="Devices">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v4H2zM2 9h12v4H2z"/></svg><span>Devices</span></a>
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M2 3h12v4H2zM2 9h12v4H2z" />
+      </svg><span>Devices</span></a>
     <a class="ni {{ 'on' if active == 'network-map' }}" href="{{ url_for('network_map') }}" aria-label="Network Map">
       <svg viewBox="0 0 16 16" aria-hidden="true">
-        <circle cx="3" cy="8" r="2"/>
-        <circle cx="13" cy="3" r="2"/>
-        <circle cx="13" cy="13" r="2"/>
-        <path d="M5 7l6-3M5 9l6 3"/>
+        <circle cx="3" cy="8" r="2" />
+        <circle cx="13" cy="3" r="2" />
+        <circle cx="13" cy="13" r="2" />
+        <path d="M5 7l6-3M5 9l6 3" />
       </svg>
       <span>Network Map</span>
     </a>
-      <a class="ni {{ 'on' if active == 'history' }}" href="{{ url_for('history') }}" aria-label="Monitoring History">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2a6 6 0 100 12A6 6 0 008 2zM8 5v3l2 1"/></svg><span>Monitoring History</span></a>
+    <a class="ni {{ 'on' if active == 'speedtest' }}" href="{{ url_for('speedtest_page') }}" aria-label="Speedtest">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M2 12a6 6 0 1112 0M8 12l3-4" />
+      </svg><span>Speedtest</span></a>
+    <a class="ni {{ 'on' if active == 'history' }}" href="{{ url_for('history') }}" aria-label="Monitoring History">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 2a6 6 0 100 12A6 6 0 008 2zM8 5v3l2 1" />
+      </svg><span>Monitoring History</span></a>
     <a class="ni {{ 'on' if active == 'incidents' }}" href="{{ url_for('incidents') }}" aria-label="Incident History">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l6 11H2zM8 6v3"/></svg><span>Incident History</span></a>
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 2l6 11H2zM8 6v3" />
+      </svg><span>Incident History</span></a>
     {% if user.role == 'admin' %}
     <a class="ni {{ 'on' if active == 'users' }}" href="{{ url_for('users') }}" aria-label="User Management">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM3 14c0-3 2-4 5-4s5 1 5 4"/></svg><span>User Management</span></a>
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 3a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM3 14c0-3 2-4 5-4s5 1 5 4" />
+      </svg><span>User Management</span></a>
     <a class="ni {{ 'on' if active == 'audit' }}" href="{{ url_for('audit_log') }}" aria-label="Audit Log">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2h8l2 2v10H3zM5 7h6M5 10h6"/></svg><span>Audit Log</span></a>
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M3 2h8l2 2v10H3zM5 7h6M5 10h6" />
+      </svg><span>Audit Log</span></a>
     <a class="ni {{ 'on' if active == 'settings' }}" href="{{ url_for('settings') }}" aria-label="Settings">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM8 1v2M8 13v2M1 8h2M13 8h2"/></svg><span>Settings</span></a>
-      {% endif %}
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM8 1v2M8 13v2M1 8h2M13 8h2" />
+      </svg><span>Settings</span></a>
+    {% endif %}
     <a class="ni {{ 'on' if active == 'account' }}" href="{{ url_for('account') }}" aria-label="Account">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2a6 6 0 100 12A6 6 0 008 2zM8 6a1.5 1.5 0 100 3 1.5 1.5 0 000-3zM5 12c.5-2 5.5-2 6 0"/></svg><span>Account</span></a>
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 2a6 6 0 100 12A6 6 0 008 2zM8 6a1.5 1.5 0 100 3 1.5 1.5 0 000-3zM5 12c.5-2 5.5-2 6 0" />
+      </svg><span>Account</span></a>
   </nav>
   <div class="mn">
     <div class="top">
-      <div><div class="bc">{% block crumb %}{% endblock %}</div><h1>{% block heading %}{% endblock %}</h1></div>
+      <div>
+        <div class="bc">{% block crumb %}{% endblock %}</div>
+        <h1>{% block heading %}{% endblock %}</h1>
+      </div>
       <div class="u">
         <div><b>{{ user.username }}</b><small>{{ user.role|capitalize }}</small></div>
         <div class="av" aria-hidden="true">{{ user.username[0]|upper }}</div>
@@ -49,7 +73,7 @@
       {% endfor %}
       {% block content %}{% endblock %}
     </div>
-    
+
     {% block content_scripts %}{% endblock %}
   </div>
 </div>

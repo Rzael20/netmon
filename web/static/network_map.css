@@ -125,3 +125,125 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ===== Toolbar samping Network Map (gaya Photoshop) ===== */
+.nmx-stage {
+  position: relative;
+}
+
+.nmx-toolbar {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 44px;
+  padding: 4px 0;
+  background: #2f3136;
+  border: 1px solid #1d1f23;
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+}
+
+.nmx-tools {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+}
+
+.nmx-toolbar.is-collapsed .nmx-tools {
+  display: none;
+}
+
+.nmx-tool {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  color: #d6d8dc;
+  cursor: pointer;
+}
+
+.nmx-tool svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.nmx-tool:hover:not(:disabled) {
+  background: #43464d;
+  color: #ffffff;
+}
+
+.nmx-tool:focus-visible {
+  outline: 2px solid #5b9bff;
+  outline-offset: -2px;
+}
+
+.nmx-tool:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.nmx-tool-danger:hover:not(:disabled) {
+  background: #b3261e;
+}
+
+.nmx-tool-toggle {
+  height: 24px;
+  color: #9ea3ab;
+}
+
+.nmx-tool-toggle svg {
+  width: 16px;
+  height: 16px;
+  transition: transform 0.15s;
+}
+
+.nmx-toolbar.is-collapsed .nmx-tool-toggle svg {
+  transform: rotate(180deg);
+}
+
+.nmx-sep {
+  width: 24px;
+  height: 1px;
+  margin: 4px 0;
+  background: #4a4d54;
+}
+
+/* Legenda status di bawah peta */
+.nmx-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.nmx-legend-item {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.nmx-legend-up { background: #e3f2e8; color: #1e7b3a; }
+.nmx-legend-down { background: #fbe4e2; color: #b3261e; }
+.nmx-legend-unknown { background: #e8ebf0; color: #3c4858; }

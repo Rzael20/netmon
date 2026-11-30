@@ -809,3 +809,100 @@ def delete_topology_link(link_id):
             (link_id,)
         )
         return cur.rowcount
+    
+# ---------- speedtest (klien ke server ONMS) ----------
+def find_device_by_ip(ip):
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT id, name, ip_address, hostname FROM devices WHERE ip_address = %s", (ip,))
+        return cur.fetchone()
+
+def save_speedtest(ip, dev, user, ping, jitter, download, upload, duration, streams,
+                   note=None, hostname=None):
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO speedtest_results
+               (device_id, device_name, client_ip, client_hostname, user_id, username, ping_ms,
+                jitter_ms, download_mbps, upload_mbps, duration_seconds, streams, note)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (dev["id"] if dev else None, dev["name"] if dev else None, ip, hostname,
+             user["id"], user["username"], ping, jitter, download, upload,
+             duration, streams, note))
+        return cur.lastrowid
+
+def list_speedtests(limit=50):
+    def f(v):
+        return float(v) if v is not None else None
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT * FROM speedtest_results ORDER BY id DESC LIMIT %s", (limit,))
+        return [{
+            "time": wib(r["created_at"]), "device_id": r["device_id"],
+            "device_name": r["device_name"], "hostname": r["client_hostname"],
+            "label": r["client_hostname"] or r["device_name"],
+            "ip": r["client_ip"], "username": r["username"],
+            "ping": f(r["ping_ms"]), "jitter": f(r["jitter_ms"]),
+            "down": f(r["download_mbps"]), "up": f(r["upload_mbps"]), "note": r["note"],
+        } for r in cur.fetchall()]
+        
+# ---------- grafik availability: jendela waktu bergulir ("N menit/jam/hari terakhir") ----------
+AVAIL_WINDOWS = {            # kunci -> (panjang jendela detik, jarak antar titik detik)
+    "15m": (900, 60), "30m": (1800, 60), "1h": (3600, 60),
+    "6h": (21600, 300), "1d": (86400, 900), "7d": (604800, 3600),
+}
+AVAIL_MIN_COVERAGE = 0.5     # titik dengan data di bawah 50% perangkat ditandai tidak lengkap
+WIB_OFFSET = 7 * 3600
+
+def availability_recent(window="1d"):
+    secs, step = AVAIL_WINDOWS.get(window, AVAIL_WINDOWS["1d"])
+    now = int(utcnow().replace(tzinfo=timezone.utc).timestamp())
+    n_steps = secs // step
+    start = now - n_steps * step                     # titik terakhir tepat di "sekarang"
+    to_dt = lambda e: datetime.fromtimestamp(e, tz=timezone.utc).replace(tzinfo=None)
+
+    sql = """
+        WITH RECURSIVE k (i) AS (
+            SELECT 0 UNION ALL SELECT i + 1 FROM k WHERE i < %(n)s
+        ), tk AS (
+            SELECT DATE_ADD(CAST(%(start)s AS DATETIME), INTERVAL i * %(step)s SECOND) AS ts FROM k
+        )
+        SELECT x.ts,
+               COALESCE(SUM(x.s IN ('up', 'down')), 0) AS n,
+               COALESCE(SUM(x.s = 'up'), 0) AS up
+        FROM (
+            SELECT tk.ts,
+                   (SELECT r.status_after FROM check_results r
+                     WHERE r.device_id = d.id
+                       AND r.checked_at <= tk.ts
+                       AND r.checked_at > DATE_SUB(tk.ts,
+                             INTERVAL COALESCE(d.interval_seconds, %(iv)s) * %(mult)s SECOND)
+                     ORDER BY r.checked_at DESC LIMIT 1) AS s
+            FROM tk CROSS JOIN devices d
+            WHERE d.is_active = 1
+        ) x
+        GROUP BY x.ts ORDER BY x.ts"""
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT setting_key, setting_value FROM settings "
+                    "WHERE setting_key IN ('default_interval_seconds', 'stale_multiplier')")
+        s = {r["setting_key"]: r["setting_value"] for r in cur.fetchall()}
+        iv = int(s.get("default_interval_seconds", 300))
+        mult = int(s.get("stale_multiplier", 3))
+        cur.execute("SELECT COUNT(*) AS n FROM devices WHERE is_active = 1")
+        n_active = max(int(cur.fetchone()["n"]), 1)
+        cur.execute(sql, {"n": n_steps, "start": to_dt(start), "step": step, "iv": iv, "mult": mult})
+        rows = cur.fetchall()
+
+    points = []
+    for r in rows:
+        n = int(r["n"] or 0)
+        if n == 0:
+            continue                      # tidak ada data pada saat itu (misalnya engine mati): dibiarkan kosong
+        up = int(r["up"] or 0)
+        cov = min(n / n_active, 1.0)
+        e = int(r["ts"].replace(tzinfo=timezone.utc).timestamp())
+        points.append({
+            "ts": e * 1000,
+            "t": datetime.fromtimestamp(e + WIB_OFFSET, tz=timezone.utc).strftime("%d/%m %H:%M"),
+            "pct": round(100 * up / n, 1), "up": up, "devices": n,
+            "coverage": round(cov, 2), "partial": cov < AVAIL_MIN_COVERAGE,
+        })
+    return {"window": window, "step_ms": step * 1000,
+            "from_ms": start * 1000, "to_ms": now * 1000, "points": points}

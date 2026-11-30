@@ -1,0 +1,512 @@
+{% extends "layout.html" %}
+{% block crumb %}Home / Speedtest{% endblock %}
+{% block heading %}Speedtest{% endblock %}
+{% block content %}
+<style>
+    .st-hero {
+        text-align: center;
+        padding: 22px 16px 28px;
+        margin-bottom: 14px
+    }
+
+    .st-hero [hidden] {
+        display: none !important
+    }
+
+    .st-tabs {
+        display: flex;
+        justify-content: center;
+        gap: 30px;
+        margin-bottom: 30px
+    }
+
+    .st-hero button.st-tab {
+        background: none !important;
+        border: 0 !important;
+        box-shadow: none !important;
+        padding: 6px 2px !important;
+        color: #6B7785;
+        font: 600 13px/1 inherit;
+        letter-spacing: .05em;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        cursor: pointer
+    }
+
+    .st-tab svg {
+        width: 18px;
+        height: 18px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.4
+    }
+
+    .st-hero button.st-tab.on,
+    .st-hero button.st-tab:hover {
+        color: #14202E
+    }
+
+    .st-dial:hover {
+        opacity: .9
+    }
+
+    .st-dial[aria-disabled="true"],
+    .st-dial[aria-disabled="true"]:hover {
+        opacity: .45;
+        cursor: not-allowed
+    }
+
+    .st-dial:focus-visible {
+        outline: 2px solid #1b8fe0;
+        outline-offset: 10px
+    }
+
+    .st-big {
+        font-size: 46px;
+        font-weight: 500;
+        line-height: 1;
+        letter-spacing: .01em;
+        color: #fff
+    }
+
+    .st-big.sm {
+        font-size: 36px;
+        letter-spacing: .04em
+    }
+
+    .st-sub {
+        margin-top: 8px;
+        font-size: 12px;
+        letter-spacing: .08em;
+        color: #b8c4cf;
+        min-height: 14px
+    }
+
+    .st-note {
+        margin-top: 26px;
+        font-size: 13px;
+        color: #5B6B7C;
+        min-height: 18px
+    }
+
+    .st-warn {
+        margin: 10px auto 0;
+        max-width: 520px;
+        font-size: 12px;
+        color: #B26A00
+    }
+
+    .st-res {
+        display: flex;
+        justify-content: center;
+        gap: 36px;
+        flex-wrap: wrap;
+        margin-top: 24px
+    }
+
+    .st-res .k,
+    .st-set .k {
+        font-size: 11px;
+        letter-spacing: .08em;
+        color: #6B7785
+    }
+
+    .st-res .v {
+        font-size: 22px;
+        margin-top: 4px;
+        color: #14202E
+    }
+
+    .st-set {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 18px;
+        max-width: 640px;
+        margin: 28px auto 0;
+        text-align: left
+    }
+
+    .st-set .v {
+        font-size: 15px;
+        margin-top: 4px;
+        color: #14202E
+    }
+
+    .st-foot {
+        margin: 16px auto 0;
+        max-width: 560px;
+        font-size: 12px;
+        color: #6B7785
+    }
+
+    .st-who {
+        margin-top: 22px;
+        font-size: 14px;
+        color: #14202E;
+        min-height: 20px
+    }
+
+    .st-who .m {
+        font-size: 12px;
+        color: #6B7785
+    }
+</style>
+
+<div class="c st-hero">
+    <div class="st-tabs" role="tablist">
+        <button class="st-tab on" data-tab="hasil" type="button" role="tab">
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+                <circle cx="10" cy="10" r="8.2" />
+                <path d="M6.5 10.3l2.4 2.4 4.6-5" />
+            </svg>HASIL</button>
+        <button class="st-tab" data-tab="set" type="button" role="tab">
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+                <circle cx="10" cy="10" r="2.6" />
+                <path
+                    d="M10 2v2.2M10 15.8V18M2 10h2.2M15.8 10H18M4.3 4.3l1.6 1.6M14.1 14.1l1.6 1.6M15.7 4.3l-1.6 1.6M5.9 14.1l-1.6 1.6" />
+            </svg>PENGATURAN</button>
+    </div>
+
+    <svg id="st-start" class="st-dial" role="button" tabindex="0" aria-label="Mulai speedtest" viewBox="-4 -4 108 108"
+        width="240" height="240"
+        style="display:block;margin:0 auto;padding:0;border:0;background:none;box-shadow:none;width:240px;height:240px;max-width:66vw;max-height:66vw;overflow:visible;cursor:pointer"
+        {% if not can_run %} aria-disabled="true" {% endif %}>
+        <defs>
+            <linearGradient id="stg" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#2de2d6" />
+                <stop offset="1" stop-color="#1b8fe0" />
+            </linearGradient>
+        </defs>
+        <circle cx="50" cy="50" r="46" fill="#0F2742" />
+        <circle id="st-base" cx="50" cy="50" r="48.2" fill="none" stroke="url(#stg)" stroke-width="0.8" />
+        <g transform="rotate(-90 50 50)">
+            <circle id="st-prog" cx="50" cy="50" r="48.2" fill="none" stroke="url(#stg)" stroke-width="2.4"
+                stroke-linecap="round" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" />
+        </g>
+        <text id="st-big" x="50" y="53.5" text-anchor="middle" fill="#fff" font-size="11" font-weight="500"
+            letter-spacing="0.4" style="pointer-events:none">MULAI</text>
+        <text id="st-sub" x="50" y="63" text-anchor="middle" fill="#b8c4cf" font-size="4" letter-spacing="0.3"
+            style="pointer-events:none"></text>
+    </svg>
+
+    <div class="st-who" id="st-who">Mendeteksi perangkat…</div>
+    <div class="st-note" id="st-status" role="status">{% if can_run %}{% else %}Hanya Admin dan Operator yang dapat
+        menjalankan tes.{% endif %}</div>
+
+    <div id="tab-hasil">
+        <div class="st-res">
+            <div>
+                <div class="k">PING</div>
+                <div class="v" id="st-ping">–</div>
+            </div>
+            <div>
+                <div class="k">JITTER</div>
+                <div class="v" id="st-jit">–</div>
+            </div>
+            <div>
+                <div class="k">DOWNLOAD</div>
+                <div class="v" id="st-down">–</div>
+            </div>
+            <div>
+                <div class="k">UPLOAD</div>
+                <div class="v" id="st-up">–</div>
+            </div>
+        </div>
+    </div>
+
+    <div id="tab-set" hidden>
+        <div class="st-set">
+            <div>
+                <div class="k">PERANGKAT</div>
+                <div class="v">{% if dev %}{{ dev.name }}{% else %}Tidak terdaftar{% endif %}</div>
+            </div>
+            <div>
+                <div class="k">IP ANDA</div>
+                <div class="v">{{ client_ip }}</div>
+            </div>
+            <div>
+                <div class="k">DURASI PER ARAH</div>
+                <div class="v">{{ cfg.duration }} detik</div>
+            </div>
+            <div>
+                <div class="k">KONEKSI PARALEL</div>
+                <div class="v">{{ cfg.streams }}</div>
+            </div>
+            <div>
+                <div class="k">JUMLAH PING</div>
+                <div class="v">{{ cfg.pings }}</div>
+            </div>
+        </div>
+        <div class="st-foot">Tes mengukur kecepatan antara perangkat ini dan server ONMS, dan memenuhi bandwidth sekitar
+            20 detik. Parameter diatur di server.</div>
+    </div>
+</div>
+
+<div class="c">
+    <div class="hd">
+        <h2 style="margin:0">Riwayat Speedtest</h2>
+    </div>
+    <div class="sc">
+        <table style="min-width:900px">
+            <thead>
+                <tr>
+                    <th>Waktu (WIB)</th>
+                    <th>Perangkat</th>
+                    <th>IP Address</th>
+                    <th>User</th>
+                    <th>Ping</th>
+                    <th>Jitter</th>
+                    <th>Download</th>
+                    <th>Upload</th>
+                    <th>Catatan</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in history %}
+                <tr>
+                    <td>{{ r.time }}</td>
+                    <td>{% if r.device_id %}<a href="{{ url_for('device_detail', did=r.device_id) }}">{{ r.label
+                            }}</a>{% elif r.label %}{{ r.label }} <span class="m">(tidak terdaftar)</span>{% else
+                        %}<span class="m">Tidak diketahui</span>{% endif %}</td>
+                    <td>{{ r.ip }}</td>
+                    <td>{{ r.username or '–' }}</td>
+                    <td>{{ '%.1f ms'|format(r.ping) if r.ping is not none else '–' }}</td>
+                    <td>{{ '%.1f ms'|format(r.jitter) if r.jitter is not none else '–' }}</td>
+                    <td>{{ '%.1f Mbps'|format(r.down) if r.down is not none else '–' }}</td>
+                    <td>{{ '%.1f Mbps'|format(r.up) if r.up is not none else '–' }}</td>
+                    <td>{{ r.note or '–' }}</td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="9" class="m">Belum ada riwayat speedtest.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    (function () {
+        const CSRF = "{{ csrf_token() }}";
+        const $ = id => document.getElementById(id);
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const WARMUP = 1000;   // 1 detik pertama diabaikan (TCP masih mengembang)
+        const btn = $('st-start'), prog = $('st-prog'), base = $('st-base');
+        let running = false;
+
+        // ----- tab HASIL / PENGATURAN -----
+        document.querySelectorAll('.st-tab').forEach(t => t.addEventListener('click', () => {
+            document.querySelectorAll('.st-tab').forEach(x => x.classList.toggle('on', x === t));
+            $('tab-hasil').hidden = t.dataset.tab !== 'hasil';
+            $('tab-set').hidden = t.dataset.tab !== 'set';
+        }));
+
+        // ----- tampilan lingkaran -----
+        const status = t => { $('st-status').textContent = t; };
+        const show = (id, v, unit) => { $(id).textContent = (v == null) ? '–' : v.toFixed(1) + ' ' + unit; };
+        const setProgress = p => prog.setAttribute('stroke-dashoffset', String(100 - Math.max(0, Math.min(100, p))));
+        const center = (big, sub, small) => {
+            const b = $('st-big');
+            b.textContent = big;
+            b.setAttribute('font-size', small ? '11' : '15');
+            b.setAttribute('y', sub ? '50' : '53.5');
+            $('st-sub').textContent = sub || '';
+        };
+        const idle = () => { setProgress(0); base.setAttribute('stroke-opacity', '1'); center('MULAI', '', true); };
+        const mbps = (bytes, ms) => bytes * 8 / (ms / 1000) / 1e6;
+
+        // hasil tes sebelumnya (disimpan sebelum halaman dimuat ulang)
+        try {
+            const last = JSON.parse(sessionStorage.getItem('st-last') || 'null');
+            sessionStorage.removeItem('st-last');
+            if (last) {
+                show('st-ping', last.p, 'ms'); show('st-jit', last.j, 'ms');
+                show('st-down', last.d, 'Mbps'); show('st-up', last.u, 'Mbps');
+            }
+        } catch (e) { /* abaikan */ }
+
+        // ----- deteksi perangkat yang sedang membuka halaman -----
+        fetch('/api/speedtest/whoami').then(r => r.ok ? r.json() : null).then(w => {
+            const box = $('st-who');
+            if (!w) { box.textContent = 'Perangkat tidak dapat dideteksi'; return; }
+            box.replaceChildren();
+            const b = document.createElement('b');
+            b.textContent = w.hostname || w.name || 'Hostname tidak terdeteksi';
+            box.append('Perangkat: ', b, ' · ' + w.ip);
+            const note = document.createElement('div');
+            note.className = 'm';
+            note.textContent = w.registered
+                ? 'Terdaftar di Devices' + (w.name && w.name !== w.hostname ? ' sebagai ' + w.name : '')
+                : 'Belum terdaftar di Devices';
+            box.appendChild(note);
+        }).catch(() => { $('st-who').textContent = 'Perangkat tidak dapat dideteksi'; });
+
+        const isOff = () => btn.getAttribute('aria-disabled') === 'true';
+        const setOff = v => v ? btn.setAttribute('aria-disabled', 'true') : btn.removeAttribute('aria-disabled');
+        if (isOff()) return;
+        btn.addEventListener('keydown', e => {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); btn.dispatchEvent(new MouseEvent('click')); }
+        });
+
+        // ----- pengukuran -----
+        async function measurePing(token, count) {
+            const times = [];
+            for (let i = 0; i <= count; i++) {
+                const t0 = performance.now();
+                const r = await fetch('/speedtest/ping?n=' + i + '&t=' + Date.now(),
+                    { cache: 'no-store', headers: { 'X-ST-Token': token } });
+                if (!r.ok) throw new Error('Ping ditolak server (' + r.status + ')');
+                const dt = performance.now() - t0;
+                if (i > 0) { times.push(dt); center(dt.toFixed(0), 'PING · ms'); }   // request pertama memuat pembukaan koneksi
+                setProgress(8 * (i + 1) / (count + 1));
+                await sleep(50);
+            }
+            const avg = times.reduce((a, b) => a + b, 0) / times.length;
+            let sum = 0;
+            for (let i = 1; i < times.length; i++) sum += Math.abs(times[i] - times[i - 1]);
+            return { ping: avg, jitter: times.length > 1 ? sum / (times.length - 1) : 0 };
+        }
+
+        async function measureDownload(token, seconds, streams) {
+            const st = { bytes: 0, err: null };
+            const ctrls = [], jobs = [];
+            const worker = async c => {
+                try {
+                    const r = await fetch('/speedtest/download?t=' + Date.now(),
+                        { cache: 'no-store', headers: { 'X-ST-Token': token }, signal: c.signal });
+                    if (!r.ok) throw new Error('Download ditolak server (' + r.status + ')');
+                    const rd = r.body.getReader();
+                    for (; ;) { const x = await rd.read(); if (x.done) break; st.bytes += x.value.length; }
+                } catch (e) { if (e.name !== 'AbortError') st.err = e; }
+            };
+            const tStart = performance.now();
+            for (let i = 0; i < streams; i++) { const c = new AbortController(); ctrls.push(c); jobs.push(worker(c)); }
+            await sleep(WARMUP);
+            const b0 = st.bytes, t0 = performance.now();
+            const live = setInterval(() => {
+                const v = mbps(st.bytes - b0, performance.now() - t0);
+                center(v.toFixed(1), 'DOWNLOAD · Mbps'); show('st-down', v, 'Mbps');
+                setProgress(8 + 46 * Math.min(1, (performance.now() - tStart) / (seconds * 1000)));
+            }, 300);
+            await sleep(seconds * 1000 - WARMUP);
+            const b1 = st.bytes, t1 = performance.now();
+            clearInterval(live);
+            ctrls.forEach(c => c.abort());
+            await Promise.all(jobs);
+            if (b1 - b0 <= 0) throw st.err || new Error('Tidak ada data download yang diterima');
+            return mbps(b1 - b0, t1 - t0);
+        }
+
+        async function measureUpload(token, seconds, streams) {
+            const chunk = new Uint8Array(1024 * 1024);
+            const block = new Uint8Array(65536);
+            crypto.getRandomValues(block);
+            for (let o = 0; o < chunk.length; o += block.length) chunk.set(block, o);
+            const body = new Blob([chunk]);
+            const st = { bytes: 0, stop: false, err: null };
+            const xhrs = new Set();
+            const worker = async () => {
+                while (!st.stop) {
+                    await new Promise(resolve => {
+                        const x = new XMLHttpRequest();
+                        xhrs.add(x);
+                        let last = 0;
+                        x.open('POST', '/speedtest/upload?t=' + Date.now());
+                        x.setRequestHeader('X-ST-Token', token);
+                        x.setRequestHeader('X-CSRF-Token', CSRF);
+                        x.setRequestHeader('Content-Type', 'application/octet-stream');
+                        x.upload.onprogress = e => { st.bytes += e.loaded - last; last = e.loaded; };
+                        x.onload = () => {
+                            if (x.status !== 200) { st.err = new Error('Upload ditolak server (' + x.status + ')'); st.stop = true; }
+                            xhrs.delete(x); resolve();
+                        };
+                        x.onerror = () => {
+                            if (!st.stop) { st.err = new Error('Koneksi upload terputus'); st.stop = true; }
+                            xhrs.delete(x); resolve();
+                        };
+                        x.onabort = () => { xhrs.delete(x); resolve(); };
+                        x.send(body);
+                    });
+                }
+            };
+            const tStart = performance.now();
+            const jobs = [];
+            for (let i = 0; i < streams; i++) jobs.push(worker());
+            await sleep(WARMUP);
+            const b0 = st.bytes, t0 = performance.now();
+            const live = setInterval(() => {
+                const v = mbps(st.bytes - b0, performance.now() - t0);
+                center(v.toFixed(1), 'UPLOAD · Mbps'); show('st-up', v, 'Mbps');
+                setProgress(54 + 46 * Math.min(1, (performance.now() - tStart) / (seconds * 1000)));
+            }, 300);
+            await sleep(seconds * 1000 - WARMUP);
+            const b1 = st.bytes, t1 = performance.now();
+            clearInterval(live);
+            st.stop = true;
+            xhrs.forEach(x => x.abort());
+            await Promise.all(jobs);
+            if (b1 - b0 <= 0) throw st.err || new Error('Tidak ada data upload yang terkirim');
+            return mbps(b1 - b0, t1 - t0);
+        }
+
+        // ----- alur utama -----
+        btn.addEventListener('click', async () => {
+            if (running || isOff()) return;
+            running = true; setOff(true);
+            ['st-ping', 'st-jit', 'st-down', 'st-up'].forEach(i => { $(i).textContent = '–'; });
+            base.setAttribute('stroke-opacity', '0.25'); setProgress(0);
+            center('…', 'MENYIAPKAN');
+            let token = null;
+            try {
+                status('Menyiapkan tes…');
+                const s = await fetch('/api/speedtest/start', { method: 'POST', headers: { 'X-CSRF-Token': CSRF } });
+                if (s.status === 401) { location = '/login'; return; }
+                const cfg = await s.json();
+                if (!s.ok) throw new Error(cfg.message || 'Gagal memulai tes');
+                token = cfg.token;
+
+                status('Mengukur ping dan jitter…');
+                const p = await measurePing(token, cfg.pings);
+                show('st-ping', p.ping, 'ms'); show('st-jit', p.jitter, 'ms');
+
+                status('Mengukur download…');
+                const down = await measureDownload(token, cfg.duration, cfg.streams);
+                show('st-down', down, 'Mbps');
+
+                status('Mengukur upload…');
+                const up = await measureUpload(token, cfg.duration, cfg.streams);
+                show('st-up', up, 'Mbps');
+
+                status('Menyimpan hasil…');
+                center('…', 'MENYIMPAN');
+                const r = await fetch('/api/speedtest/result', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF },
+                    body: JSON.stringify({
+                        token: token, ping_ms: p.ping, jitter_ms: p.jitter,
+                        download_mbps: down, upload_mbps: up, duration_seconds: cfg.duration, streams: cfg.streams
+                    })
+                });
+                if (!r.ok) throw new Error((await r.json()).message || 'Gagal menyimpan hasil');
+                token = null;
+                setProgress(100); center('SELESAI', '', true);
+                status('Selesai. Riwayat diperbarui sebentar lagi.');
+                try { sessionStorage.setItem('st-last', JSON.stringify({ p: p.ping, j: p.jitter, d: down, u: up })); } catch (e) { }
+                setTimeout(() => location.reload(), 2200);
+                return;
+            } catch (e) {
+                status('Gagal: ' + e.message);
+                idle();
+                if (token) fetch('/api/speedtest/abort', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF },
+                    body: JSON.stringify({ token: token })
+                });
+            }
+            running = false; setOff(false);
+        });
+    })();
+</script>
+{% endblock %}

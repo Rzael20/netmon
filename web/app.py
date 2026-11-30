@@ -7,6 +7,8 @@ import os
 import secrets
 import string
 import re
+import threading
+from time import monotonic
 from datetime import datetime, time, timedelta, timezone
 from urllib.parse import urlencode
 from functools import wraps
@@ -17,6 +19,7 @@ from flask import (Flask, Response, abort, flash, g, jsonify, redirect,
                    render_template, request, session, url_for)
 
 from . import db
+from . import hostlookup
 
 log = logging.getLogger("web")
 app = Flask(__name__)
@@ -122,6 +125,11 @@ def dashboard():
 @login_required()
 def api_dashboard():
     return jsonify(db.dashboard_data())
+
+@app.route("/api/dashboard/availability")
+@login_required()
+def api_dashboard_availability():
+    return jsonify(db.availability_recent(request.args.get("window", "1d")))
 
 # ---------- pengguna, akun, audit ----------
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,50}$")
@@ -462,7 +470,7 @@ def parse_device(src, is_admin, existing=None):
     if d["device_type"] not in TYPES:
         err["device_type"] = "Pilih tipe perangkat: " + ", ".join(TYPES) + "."
 
-    for key, mx in (("location", 100), ("description", 500)):
+    for key, mx in (("location", 100), ("description", 3000)):
         v = (src.get(key) or "").strip()
         if len(v) > mx:
             err[key] = f"Maksimal {mx} karakter."
@@ -1024,7 +1032,137 @@ def api_topology_link_delete(link_id):
     )
     return jsonify(message="Koneksi berhasil dihapus.")
 
+# ---------- Speedtest (browser klien ke server ONMS) ----------
+ST_DURATION, ST_STREAMS, ST_PINGS = 8, 4, 15   # detik per arah, koneksi paralel, jumlah ping
+ST_MAX_SECONDS = 90                            # batas hidup satu sesi tes
+_ST_BLOCK = os.urandom(256 * 1024)             # blok acak dipakai ulang (tanpa baca disk)
+_st_lock = threading.Lock()
+_st_state = {"active": None}                   # satu tes pada satu waktu
+
+def _client_ip():
+    ip = request.remote_addr or ""
+    return ip[7:] if ip.lower().startswith("::ffff:") else ip
+
+def _st_valid(token, ip):
+    a = _st_state["active"]
+    return bool(a and token and ip == a["ip"] and monotonic() < a["until"]
+                and secrets.compare_digest(token.encode(), a["token"].encode()))
+
+def _st_release(token):
+    with _st_lock:
+        a = _st_state["active"]
+        if a and secrets.compare_digest(str(token).encode(), a["token"].encode()):
+            _st_state["active"] = None
+
+def _num(v, low, high):
+    if v is None:
+        return None
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) \
+            or not low <= v <= high:
+        raise ValueError
+    return round(float(v), 2)
+
+@app.route("/speedtest")
+@login_required()
+def speedtest_page():
+    ip = _client_ip()
+    return render_template(
+        "speedtest.html", user=g.user, active="speedtest", client_ip=ip,
+        dev=db.find_device_by_ip(ip), is_local=ip in ("127.0.0.1", "::1"),
+        can_run=g.user["role"] in ("admin", "operator"), history=db.list_speedtests(),
+        cfg={"duration": ST_DURATION, "streams": ST_STREAMS, "pings": ST_PINGS})
+
+@app.route("/api/speedtest/whoami")
+@login_required()
+def api_speedtest_whoami():
+    ip = _client_ip()
+    dev = db.find_device_by_ip(ip)
+    host = hostlookup.clean(dev["hostname"]) if dev and dev.get("hostname") else None
+    host = host or hostlookup.lookup(ip)
+    return jsonify(ip=ip, registered=bool(dev), name=dev["name"] if dev else None, hostname=host)
+
+@app.route("/api/speedtest/start", methods=["POST"])
+@login_required("admin", "operator")
+def api_speedtest_start():
+    with _st_lock:
+        a = _st_state["active"]
+        if a and monotonic() < a["until"]:
+            return jsonify(message="Ada speedtest lain yang sedang berjalan. Coba lagi sebentar."), 409
+        token = secrets.token_urlsafe(16)
+        _st_state["active"] = {"token": token, "ip": _client_ip(),
+                               "until": monotonic() + ST_MAX_SECONDS}
+    return jsonify(token=token, duration=ST_DURATION, streams=ST_STREAMS, pings=ST_PINGS)
+
+@app.route("/api/speedtest/abort", methods=["POST"])
+@login_required("admin", "operator")
+def api_speedtest_abort():
+    _st_release((request.get_json(silent=True) or {}).get("token", ""))
+    return jsonify(ok=True)
+
+# Tiga endpoint di bawah sengaja tidak memakai login_required (tanpa query database per request,
+# agar ping tidak terdistorsi); keamanannya lewat token sesi tes dari /api/speedtest/start.
+@app.route("/speedtest/ping")
+def speedtest_ping():
+    if not _st_valid(request.headers.get("X-ST-Token", ""), _client_ip()):
+        return Response(status=403)
+    return Response(status=204, headers={"Cache-Control": "no-store"})
+
+@app.route("/speedtest/download")
+def speedtest_download():
+    token, ip = request.headers.get("X-ST-Token", ""), _client_ip()
+    if not _st_valid(token, ip):
+        return Response(status=403)
+
+    def gen():
+        end = monotonic() + ST_DURATION + 5
+        while monotonic() < end and _st_valid(token, ip):
+            yield _ST_BLOCK
+
+    return Response(gen(), mimetype="application/octet-stream",
+                    headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+@app.route("/speedtest/upload", methods=["POST"])
+def speedtest_upload():
+    if not _st_valid(request.headers.get("X-ST-Token", ""), _client_ip()):
+        return Response(status=403)
+    total = 0
+    while True:
+        chunk = request.stream.read(65536)
+        if not chunk:
+            break
+        total += len(chunk)
+    return jsonify(bytes=total)
+
+@app.route("/api/speedtest/result", methods=["POST"])
+@login_required("admin", "operator")
+def api_speedtest_result():
+    data = request.get_json(silent=True) or {}
+    token, ip = str(data.get("token", "")), _client_ip()
+    if not _st_valid(token, ip):
+        return jsonify(message="Sesi tes tidak valid atau sudah kedaluwarsa."), 400
+    try:
+        ping = _num(data.get("ping_ms"), 0, 10000)
+        jitter = _num(data.get("jitter_ms"), 0, 10000)
+        down = _num(data.get("download_mbps"), 0, 100000)
+        up = _num(data.get("upload_mbps"), 0, 100000)
+        dur = _num(data.get("duration_seconds"), 1, 60)
+        streams = _num(data.get("streams"), 1, 16)
+    except ValueError:
+        return jsonify(message="Data hasil tidak valid."), 400
+    if ping is None and down is None and up is None:
+        return jsonify(message="Tidak ada hasil untuk disimpan."), 400
+    note = "Dibuka dari server sendiri (loopback)" if ip in ("127.0.0.1", "::1") else None
+    dev = db.find_device_by_ip(ip)   # perangkat ditentukan server dari IP, bukan dari klien
+    host = (hostlookup.clean(dev["hostname"]) if dev and dev.get("hostname") else None) or hostlookup.lookup(ip)
+    rid = db.save_speedtest(ip, dev, g.user, ping, jitter, down, up,
+                            int(dur) if dur else None, int(streams) if streams else None, note, host)
+    _st_release(token)
+    audit("speedtest.run", "success", g.user,
+          object_type="device" if dev else None, object_id=str(dev["id"]) if dev else None,
+          details={"client_ip": ip, "ping_ms": ping, "jitter_ms": jitter,
+                   "download_mbps": down, "upload_mbps": up})
+    return jsonify(id=rid)
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
-    app.run(host="127.0.0.1", port=5000)
+    app.run(host=os.getenv("WEB_HOST", "127.0.0.1"), port=5000, threaded=True)

@@ -3,7 +3,7 @@
 {%- endmacro %}
 
 {% macro check_table(rows, show_device=True) %}
-<div class="sc"><table style="min-width:{{ 960 if show_device else 700 }}px">
+<div class="sc"><table style="min-width: 960 if show_device else 700 px">
   <thead><tr><th>Timestamp (WIB)</th>{% if show_device %}<th>Device</th><th>IP Address</th>{% endif %}<th>Method</th><th>Type</th><th>Result</th><th>Latency</th><th>Loss</th><th>Status</th></tr></thead>
   <tbody>
   {% for r in rows %}
@@ -20,12 +20,12 @@
 {% endmacro %}
 
 {% macro incident_table(rows, show_device=True) %}
-<div class="sc"><table style="min-width:{{ 1060 if show_device else 800 }}px">
+<div class="sc"><table style="min-width: 1060 if show_device else 800 px">
   <thead><tr><th>ID</th>{% if show_device %}<th>Device</th><th>IP Address</th>{% endif %}<th>Started At</th><th>DOWN Confirmed</th><th>Resolved At</th><th>Duration</th><th>Status</th><th>Note</th></tr></thead>
   <tbody>
   {% for i in rows %}
   <tr><td>#{{ i.id }}</td>
-    {% if show_device %}<td>{% if i.device_id %}<a href="{{ url_for('device_detail', did=i.device_id) }}">{{ i.device_name }}</a>{% else %}{{ i.device_name }} <span class="m">(dihapus)</span>{% endif %}</td><td>{{ i.device_ip }}</td>{% endif %}
+    {% if show_device %}<td>{% if i.device_id %}<a href="{ url_for('device_detail', did=i.device_id) }">{{ i.device_name }}</a>{% else %}{{ i.device_name }} <span class="m">(dihapus)</span>{% endif %}</td><td>{{ i.device_ip }}</td>{% endif %}
     <td>{{ i.started }}</td><td>{{ i.confirmed }}</td><td>{{ i.resolved or '–' }}</td><td>{{ i.duration }}</td>
     <td>{% if i.open %}<span class="b dn">Ongoing</span>{% else %}<span class="b up">Resolved</span>{% endif %}</td>
     <td>{{ i.note or '–' }}</td></tr>
