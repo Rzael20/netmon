@@ -14,7 +14,7 @@ from . import config, db, identity, retention
 from .checks import arp_check, auto_check, icmp_check, tcp_check
 from .processor import process_result
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 TICK_SECONDS = 2
 HEARTBEAT_SECONDS = 30
 SETTINGS_REFRESH_SECONDS = 60
@@ -138,21 +138,21 @@ async def check_one(dev, sem, manual_sem):
             res, used = await run_check(dev)
             ran = time.perf_counter()
             await asyncio.wait_for(
-                asyncio.to_thread(process_result, dev["id"], res, used, manual), timeout=60)
+                asyncio.to_thread(process_result, dev["interface_id"], res, used, manual), timeout=60)
         total = time.perf_counter() - queued
         if manual or total > 20:
-            log.info("Pemeriksaan %s (%s)%s: antre %.1f d, periksa %.1f d, simpan %.1f d, "
-                     "hasil=%s via %s", dev["name"], dev["ip_address"], " [manual]" if manual else "",
-                     started - queued, ran - started, time.perf_counter() - ran,
-                     "berhasil" if res.success else "gagal", used)
+            log.info("Pemeriksaan %s [%s] (%s)%s: antre %.1f d, periksa %.1f d, simpan %.1f d, "
+                     "hasil=%s via %s", dev["name"], dev["label"] or "-", dev["ip_address"],
+                     " [manual]" if manual else "", started - queued, ran - started,
+                     time.perf_counter() - ran, "berhasil" if res.success else "gagal", used)
     except Exception:
         log.exception("Gagal memproses pemeriksaan %s", dev["ip_address"])
         try:   # jangan diulang tiap beberapa detik, dan jangan biarkan permintaan manual menggantung
-            await asyncio.to_thread(db.defer_device, dev["id"], 60)
+            await asyncio.to_thread(db.defer_interface, dev["interface_id"], 60)
         except Exception:
             pass
     finally:
-        in_flight.discard(dev["id"])
+        in_flight.discard(dev["interface_id"])
 
 async def main():
     setup_logging()
@@ -181,10 +181,10 @@ async def main():
     log.info("Engine mulai (versi %s)", VERSION)
     while True:
         try:
-            for dev in await asyncio.to_thread(db.fetch_due_devices):
-                if dev["id"] in in_flight:
+            for dev in await asyncio.to_thread(db.fetch_due_interfaces):
+                if dev["interface_id"] in in_flight:
                     continue
-                in_flight.add(dev["id"])
+                in_flight.add(dev["interface_id"])
                 t = asyncio.create_task(check_one(dev, sem, manual_sem))
                 running.add(t)
                 t.add_done_callback(running.discard)

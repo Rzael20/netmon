@@ -5,11 +5,15 @@
 {% block content %}
 {% set can_edit = user.role in ('admin','operator') %}
 <div class="hd">
-  <span class="m">A device is DOWN after consecutive failed checks. MAC dan hostname terdeteksi otomatis oleh engine.</span>
+  <span class="m">A device is DOWN after consecutive failed checks. MAC dan hostname terdeteksi otomatis oleh
+    engine.</span>
   {% if can_edit %}<span class="bar">
     <form class="inline" method="post" action="{{ url_for('devices_identify_all') }}">
-      <input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn2" type="submit">Detect All</button></form>
-    <a class="btn2" href="{{ url_for('device_import') }}">Import CSV</a><a class="btn" href="{{ url_for('device_new') }}">+ Add Device</a></span>{% endif %}
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn2" type="submit">Detect All</button>
+    </form>
+    <a class="btn2" href="{{ url_for('device_import') }}">Import CSV</a><a class="btn"
+      href="{{ url_for('device_new') }}">+ Add Device</a>
+  </span>{% endif %}
 </div>
 <div class="bar">
   <span class="b un">Total {{ summary.total }}</span><span class="b up">UP {{ summary.up }}</span>
@@ -18,46 +22,81 @@
 </div>
 <div class="c">
   <form method="get" class="bar" style="margin-bottom:12px">
-    <input class="in" name="q" value="{{ q }}" aria-label="Search devices" placeholder="Search name, IP, type, location" style="min-width:260px">
+    <input class="in" name="q" value="{{ q }}" aria-label="Search devices" placeholder="Search name, IP, type, location"
+      style="min-width:260px">
     <select class="in" name="status" aria-label="Filter by status">
       <option value="">All statuses</option>
       {% for k, l in [('up','UP'),('down','DOWN'),('unknown','UNKNOWN'),('maintenance','Nonaktif')] %}
-      <option value="{{ k }}" {{ 'selected' if st == k }}>{{ l }}</option>{% endfor %}
+      <option value="{{ k }}" {{ 'selected' if st==k }}>{{ l }}</option>{% endfor %}
     </select>
     <select class="in" name="type" aria-label="Filter by type">
       <option value="">All types</option>
-      {% for t in types %}<option {{ 'selected' if tp == t }}>{{ t }}</option>{% endfor %}
+      {% for t in types %}<option {{ 'selected' if tp==t }}>{{ t }}</option>{% endfor %}
     </select>
     <button class="btn2" type="submit">Filter</button>
   </form>
-  <div class="sc"><table style="min-width:1250px">
-    <thead><tr><th>Device Name</th><th>Hostname</th><th>IP Address</th><th>Device Type</th><th>Location</th><th>MAC Address</th><th>Status</th><th>Method</th><th>Latency</th><th>Last Check</th><th>Last Connect</th>{% if can_edit %}<th>Actions</th>{% endif %}</tr></thead>
-    <tbody>
-    {% for d in devices %}
-    <tr>
-      <td><b><a href="{{ url_for('device_detail', did=d.id) }}">{{ d.name }}</a></b></td>
-      <td>{{ d.hostname or '–' }}</td><td>{{ d.ip_address }}</td><td>{{ d.device_type }}</td><td>{{ d.location or '–' }}</td>
-      <td>{{ d.mac_address or '–' }}{% if d.mac_source == 'auto' %} <span class="m">auto</span>{% endif %}{% if d.mac_mismatch %} <span class="b dn" title="MAC terdeteksi: {{ d.mac_observed }}">Berbeda</span>{% endif %}</td>
-      <td>{{ badge(d.status) }}</td>
-      <td>{{ d.check_method|upper }}{% if d.check_method == 'auto' and d.last_method %} <span class="m">via {{ d.last_method|upper }}</span>{% endif %}</td>
-      <td>{% if d.latency_ms is not none %}{{ '%.1f'|format(d.latency_ms) }} ms{% else %}–{% endif %}</td>
-      <td>{{ d.last_check_at or '–' }}</td><td>{{ d.last_connect_at or '–' }}</td>
-      {% if can_edit %}<td>
-        <a class="lk" href="{{ url_for('device_edit', did=d.id) }}">Edit</a>
-        {% if user.role == 'admin' %}
-        <form class="inline" method="post" action="{{ url_for('device_delete', did=d.id) }}" onsubmit="return confirm('Hapus perangkat ini? Riwayat pemeriksaannya ikut terhapus.')">
-          <input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="lk dg">Delete</button>
-        </form>{% endif %}
-      </td>{% endif %}
-    </tr>
-    {% else %}
-    <tr><td colspan="12" class="m">
-      {% if q or st or tp %}Tidak ada perangkat yang cocok dengan filter.{% else %}Belum ada perangkat. {% if can_edit %}Klik “Add Device” atau “Import CSV” untuk memulai.{% endif %}{% endif %}
-    </td></tr>
-    {% endfor %}
-    </tbody></table></div>
-  <div class="pg"><span class="m">{{ count }} device{{ 's' if count != 1 }} · Times in WIB · Page {{ page }} of {{ pages }}</span>
-    {% if page > 1 %}<a class="lk" href="{{ url_for('devices', q=q, status=st, type=tp, page=page-1) }}">Previous</a>{% endif %}
-    {% if page < pages %}<a class="lk" href="{{ url_for('devices', q=q, status=st, type=tp, page=page+1) }}">Next</a>{% endif %}</div>
+  <div class="sc">
+    <table style="min-width:1250px">
+      <thead>
+        <tr>
+          <th>Device Name</th>
+          <th>Hostname</th>
+          <th>IP Address</th>
+          <th>Device Type</th>
+          <th>Location</th>
+          <th>MAC Address</th>
+          <th>Status</th>
+          <th>Method</th>
+          <th>Latency</th>
+          <th>Last Check</th>
+          <th>Last Connect</th>{% if can_edit %}<th>Actions</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for d in devices %}
+        <tr>
+          <td><b><a href="{{ url_for('device_detail', did=d.id) }}">{{ d.name }}</a></b></td>
+          <td>{{ d.hostname or '–' }}</td>
+          <td>{% for i in d.interfaces %}<div>{{ i.ip_address }}{% if i.label_text %} <span class="b un">{{ i.label_text
+                }}</span>{% endif %}{% if i.active and d.status == 'up' and d.interfaces|length > 1 %} <span
+                class="m">aktif</span>{% endif %}</div>{% else %}{{ d.ip_address }}{% endfor %}</td>
+          <td>{{ d.device_type }}</td>
+          <td>{{ d.location or '–' }}</td>
+          <td>{% for i in d.interfaces %}<div>{{ i.mac_address or '–' }}{% if i.mac_source == 'auto' %} <span
+                class="m">auto</span>{% endif %}{% if i.mac_mismatch %} <span class="b dn"
+                title="MAC terdeteksi: {{ i.mac_observed }}">Berbeda</span>{% endif %}</div>{% else %}–{% endfor %}</td>
+          <td>{{ badge(d.status) }}{% if d.active_via and d.interfaces|length > 1 %}<div class="m">via {{
+              d.active_via.label_text or d.active_via.ip_address }}</div>{% endif %}</td>
+          <td>{{ d.check_method|upper }}{% if d.check_method == 'auto' and d.last_method %} <span class="m">via {{
+              d.last_method|upper }}</span>{% endif %}</td>
+          <td>{% if d.latency_ms is not none %}{{ '%.1f'|format(d.latency_ms) }} ms{% else %}–{% endif %}</td>
+          <td>{{ d.last_check_at or '–' }}</td>
+          <td>{{ d.last_connect_at or '–' }}</td>
+          {% if can_edit %}<td>
+            <a class="lk" href="{{ url_for('device_edit', did=d.id) }}">Edit</a>
+            {% if user.role == 'admin' %}
+            <form class="inline" method="post" action="{{ url_for('device_delete', did=d.id) }}"
+              onsubmit="return confirm('Hapus perangkat ini? Riwayat pemeriksaannya ikut terhapus.')">
+              <input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="lk dg">Delete</button>
+            </form>{% endif %}
+          </td>{% endif %}
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="12" class="m">
+            {% if q or st or tp %}Tidak ada perangkat yang cocok dengan filter.{% else %}Belum ada perangkat. {% if
+            can_edit %}Klik “Add Device” atau “Import CSV” untuk memulai.{% endif %}{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="pg"><span class="m">{{ count }} device{{ 's' if count != 1 }} · Times in WIB · Page {{ page }} of {{ pages
+      }}</span>
+    {% if page > 1 %}<a class="lk" href="{{ url_for('devices', q=q, status=st, type=tp, page=page-1) }}">Previous</a>{%
+    endif %}
+    {% if page < pages %}<a class="lk" href="{{ url_for('devices', q=q, status=st, type=tp, page=page+1) }}">Next</a>{%
+      endif %}</div>
 </div>
 {% endblock %}

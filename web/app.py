@@ -453,18 +453,96 @@ def api_check_status():
     return jsonify(db.check_status(ids, since))
 
 # ---------- validasi perangkat ----------
+LABELS = db.LABELS
+MAX_IFACES = 6
+
+def _clean_label(v):
+    return {"ethernet": "ethernet", "lan": "ethernet", "kabel": "ethernet",
+            "wifi": "wifi", "wi-fi": "wifi", "wlan": "wifi",
+            "other": "other", "lainnya": "other"}.get((v or "").strip().lower())
+
+def _interface_rows(src, legacy=True):
+    """Daftar alamat mentah dari JSON (interfaces), form (if_*), atau kolom tunggal lama.
+    None = sumber tidak memuat informasi alamat."""
+    if hasattr(src, "get") and isinstance(src.get("interfaces"), list):
+        return [r for r in src["interfaces"] if isinstance(r, dict)]
+    if hasattr(src, "getlist") and "if_ip" in src:
+        cols = {k: src.getlist(k) for k in ("if_id", "if_label", "if_ip", "if_mac", "if_method", "if_port")}
+        at = lambda k, i: cols[k][i] if i < len(cols[k]) else ""
+        return [{"id": at("if_id", i), "label": at("if_label", i), "ip_address": at("if_ip", i),
+                 "mac_address": at("if_mac", i), "check_method": at("if_method", i),
+                 "tcp_port": at("if_port", i)} for i in range(len(cols["if_ip"]))]
+    if legacy and src.get("ip_address"):      # kolom tunggal (hanya untuk perangkat baru)
+        return [{"label": src.get("label"), "ip_address": src.get("ip_address"),
+                 "mac_address": src.get("mac_address"), "check_method": src.get("check_method"),
+                 "tcp_port": src.get("tcp_port")}]
+    return None
+
+def parse_interfaces(rows, existing_ifaces):
+    old = {i["id"]: i for i in existing_ifaces}
+    kept = [r for n, r in enumerate(rows)
+            if n == 0 or str(r.get("ip_address") or "").strip() or str(r.get("mac_address") or "").strip()]
+    if not kept:
+        return [], [], "Minimal satu alamat IP wajib diisi."
+    if len(kept) > MAX_IFACES:
+        return [], [], f"Maksimal {MAX_IFACES} alamat per perangkat."
+    out, row_errs, seen = [], [], set()
+    for r in kept:
+        e = []
+        try:
+            rid = int(r.get("id") or 0) or None
+        except (TypeError, ValueError):
+            rid = None
+        if rid not in old:
+            rid = None
+        raw_label = str(r.get("label") or "").strip()
+        label = _clean_label(raw_label)
+        if raw_label and label is None:
+            e.append("Label harus Ethernet, Wi-Fi, atau Lainnya.")
+        ip = str(r.get("ip_address") or "").strip()
+        try:
+            ip = str(ipaddress.IPv4Address(ip))
+            if ip in seen:
+                e.append("IP dipakai dua kali di form ini.")
+            seen.add(ip)
+        except ValueError:
+            e.append("Alamat IPv4 tidak valid.")
+        mac, raw = None, str(r.get("mac_address") or "").strip()
+        if raw:
+            h = raw.replace(":", "").replace("-", "")
+            if len(h) == 12 and all(c in string.hexdigits for c in h):
+                mac = ":".join(h[i:i + 2] for i in range(0, 12, 2)).upper()
+            else:
+                e.append("Format MAC tidak valid (contoh AA:BB:CC:DD:EE:FF).")
+        if mac is None:
+            mac_source = None
+        elif rid and old[rid]["mac_address"] == mac:
+            mac_source = old[rid]["mac_source"] or "manual"    # tidak diubah: sumber tetap
+        else:
+            mac_source = "manual"
+        method = str(r.get("check_method") or "auto").strip().lower()
+        if method not in ("auto", "icmp", "tcp", "arp"):
+            e.append("Metode harus auto, icmp, tcp, atau arp.")
+            method = "auto"
+        port, raw_port = None, str(r.get("tcp_port") or "").strip()
+        if method in ("tcp", "auto") and (raw_port or method == "tcp"):
+            try:
+                port = int(raw_port)
+                if not 1 <= port <= 65535:
+                    raise ValueError
+            except ValueError:
+                port = None
+                e.append("Port TCP harus 1–65535" + (" (wajib untuk metode TCP)." if method == "tcp" else "."))
+        out.append({"id": rid, "label": label, "ip_address": ip, "mac_address": mac,
+                    "mac_source": mac_source, "check_method": method, "tcp_port": port})
+        row_errs.append(" ".join(e) or None)
+    return out, row_errs, None
+
 def parse_device(src, is_admin, existing=None):
     err, d = {}, {}
     d["name"] = (src.get("name") or "").strip()
     if not d["name"] or len(d["name"]) > 100:
         err["name"] = "Nama wajib diisi (maksimal 100 karakter)."
-
-    ip = (src.get("ip_address") or "").strip()
-    try:
-        d["ip_address"] = str(ipaddress.IPv4Address(ip))
-    except ValueError:
-        d["ip_address"] = ip
-        err["ip_address"] = "Alamat IPv4 tidak valid."
 
     d["device_type"] = (src.get("device_type") or "").strip()
     if d["device_type"] not in TYPES:
@@ -476,22 +554,6 @@ def parse_device(src, is_admin, existing=None):
             err[key] = f"Maksimal {mx} karakter."
         d[key] = v or None
 
-    # MAC: kosong = diisi otomatis oleh engine; diketik pengguna = manual (tidak ditimpa)
-    raw = (src.get("mac_address") or "").strip()
-    d["mac_address"] = None
-    if raw:
-        h = raw.replace(":", "").replace("-", "")
-        if len(h) == 12 and all(c in string.hexdigits for c in h):
-            d["mac_address"] = ":".join(h[i:i + 2] for i in range(0, 12, 2)).upper()
-        else:
-            err["mac_address"] = "Format MAC tidak valid (contoh AA:BB:CC:DD:EE:FF)."
-    if d["mac_address"] is None:
-        d["mac_source"] = None
-    elif existing and existing["mac_address"] == d["mac_address"]:
-        d["mac_source"] = existing["mac_source"] or "manual"   # tidak diubah: jangan ubah sumbernya
-    else:
-        d["mac_source"] = "manual"
-
     host = (src.get("hostname") or "").strip()
     if len(host) > 255:
         err["hostname"] = "Maksimal 255 karakter."
@@ -502,23 +564,6 @@ def parse_device(src, is_admin, existing=None):
         d["hostname_source"] = existing["hostname_source"] or "manual"   # tidak diubah: sumber tetap
     else:
         d["hostname_source"] = "manual"
-
-    d["check_method"] = (src.get("check_method") or "auto").strip().lower()
-    if d["check_method"] not in ("auto", "icmp", "tcp", "arp"):
-        err["check_method"] = "Metode harus auto, icmp, tcp, atau arp."
-
-    d["tcp_port"] = None
-    if d["check_method"] in ("tcp", "auto"):
-        raw_port = (src.get("tcp_port") or "").strip()
-        if raw_port or d["check_method"] == "tcp":
-            try:
-                p = int(raw_port)
-                if not 1 <= p <= 65535:
-                    raise ValueError
-                d["tcp_port"] = p
-            except ValueError:
-                err["tcp_port"] = "Port TCP harus 1–65535" + (
-                    " (wajib untuk metode TCP)." if d["check_method"] == "tcp" else ".")
 
     if is_admin:
         iv = (src.get("interval_seconds") or "").strip()
@@ -535,6 +580,24 @@ def parse_device(src, is_admin, existing=None):
         d["interval_seconds"] = existing["interval_seconds"] if existing else None
 
     d["is_active"] = 1 if src.get("is_active") in ("1", "on", 1) else 0
+
+    rows = _interface_rows(src, legacy=existing is None)
+    if rows is None:
+        d["interfaces"] = None                       # alamat tidak disentuh (mis. dari modal peta)
+        if existing is None:
+            err["interfaces"] = "Minimal satu alamat IP wajib diisi."
+    else:
+        old_ifaces = db.get_interfaces(existing["id"]) if existing else []
+        ifaces, row_errs, general = parse_interfaces(rows, old_ifaces)
+        if general:
+            err["interfaces"] = general
+        if any(row_errs):
+            err["iface_rows"] = row_errs
+        d["interfaces"] = ifaces
+        if ifaces:                                    # cermin alamat utama ke kolom perangkat
+            p = ifaces[0]
+            d.update(ip_address=p["ip_address"], mac_address=p["mac_address"], mac_source=p["mac_source"],
+                     check_method=p["check_method"], tcp_port=p["tcp_port"])
     return d, err
 
 # ---------- halaman perangkat ----------
@@ -548,7 +611,8 @@ def devices():
     ql = q.lower()
     rows = [d for d in devs
             if (not st or d["status"] == st) and (not tp or d["device_type"] == tp)
-            and (not ql or ql in " ".join([d["name"], d["ip_address"], d["device_type"], d["location"]]).lower())]
+            and (not ql or ql in " ".join([d["name"], d["ip_address"], d["device_type"], d["location"],
+                                           d["all_ips"], d["all_macs"]]).lower())]
     count = len(rows)
     pages = max((count + PER_PAGE - 1) // PER_PAGE, 1)
     page = min(max(request.args.get("page", 1, type=int), 1), pages)
@@ -635,8 +699,8 @@ def run_import(text):
     reader = csv.DictReader(io.StringIO(text), delimiter=delim)
     names = [(h or "").strip().lower() for h in (reader.fieldnames or [])]
     reader.fieldnames = names
-    if not {"name", "ip"} <= set(names):
-        return {"error": "Kolom wajib tidak ditemukan: name dan ip."}
+    if "name" not in names or not any(c in names for c in ("ip", "ethernet_ip", "wifi_ip")):
+        return {"error": "Kolom wajib tidak ditemukan: name dan minimal satu dari ip, ethernet_ip, wifi_ip."}
     is_admin = g.user["role"] == "admin"
     out, ok = [], 0
     for n, row in enumerate(reader, start=2):
@@ -644,23 +708,32 @@ def run_import(text):
             out.append((n, "", "Dilewati: maksimal 1000 baris per impor."))
             break
         ptype = (row.get("type") or "Other").strip()
-        src = {"name": row.get("name") or "", "ip_address": row.get("ip") or "",
+        method, port = (row.get("check_method") or "auto"), (row.get("port") or "")
+        ifrows = []
+        if (row.get("ip") or "").strip():
+            ifrows.append({"label": row.get("label") or "", "ip_address": row["ip"],
+                           "mac_address": row.get("mac") or "", "check_method": method, "tcp_port": port})
+        for lab in ("ethernet", "wifi"):
+            if (row.get(lab + "_ip") or "").strip():
+                ifrows.append({"label": lab, "ip_address": row[lab + "_ip"],
+                               "mac_address": row.get(lab + "_mac") or "", "check_method": method,
+                               "tcp_port": port})
+        src = {"name": row.get("name") or "", "interfaces": ifrows,
                "device_type": TYPE_MAP.get(ptype.lower(), ptype),
-               "mac_address": row.get("mac") or "", "hostname": row.get("hostname") or "",
+               "hostname": row.get("hostname") or "",
                "location": row.get("location") or "", "description": row.get("description") or "",
-               "check_method": (row.get("check_method") or "auto"),
-               "tcp_port": row.get("port") or "", "interval_seconds": row.get("interval") or "",
-               "is_active": "1"}
+               "interval_seconds": row.get("interval") or "", "is_active": "1"}
+        shown_ip = ", ".join(r["ip_address"] for r in ifrows)
         data, errs = parse_device(src, is_admin)
         if not errs:
             try:
                 db.create_device(data)
                 ok += 1
-                out.append((n, data["ip_address"], "Berhasil"))
+                out.append((n, shown_ip, "Berhasil"))
                 continue
             except db.DuplicateIP:
                 errs["ip_address"] = "IP sudah terdaftar"
-        out.append((n, src["ip_address"], "Ditolak: " + "; ".join(errs.values())))
+        out.append((n, shown_ip, "Ditolak: " + "; ".join(errs.values())))
     audit("device.import", "success", g.user, object_type="device",
           details={"ok": ok, "rejected": len(out) - ok})
     return {"rows": out, "ok": ok, "failed": len(out) - ok}
@@ -688,9 +761,9 @@ def device_import():
 @app.route("/devices/import/template")
 @login_required("admin", "operator")
 def device_import_template():
-    body = ("name,ip,type,location,description,check_method,port,interval\n"
-            "Main Router,192.168.1.1,Router,Lantai 1,Router utama,icmp,,\n"
-            "Office PC 01,192.168.6.11,Client PC,Lantai 1,PC staf,tcp,445,\n")
+    body = ("name,type,location,description,check_method,port,interval,ethernet_ip,ethernet_mac,wifi_ip,wifi_mac\n"
+            "Main Router,Router,Lantai 1,Router utama,icmp,,,192.168.1.1,,,\n"
+            "Office PC 01,Client PC,Lantai 1,PC staf,auto,445,,192.168.6.11,AA:BB:CC:DD:EE:01,192.168.6.111,AA:BB:CC:DD:EE:02\n")
     return Response(body, mimetype="text/csv",
                     headers={"Content-Disposition": "attachment; filename=devices_template.csv"})
 
@@ -735,7 +808,9 @@ def api_device_detail(did):
         "is_active",
     )
 
-    return jsonify(device={key: dev.get(key) for key in fields})
+    ifs = [{"id": i["id"], "label_text": LABELS.get(i["label"]), "ip_address": i["ip_address"],
+            "mac_address": i["mac_address"]} for i in db.get_interfaces(did)]
+    return jsonify(device={key: dev.get(key) for key in fields}, interfaces=ifs)
 
 
 @app.route("/api/devices/<int:did>", methods=["PUT"])
@@ -1079,7 +1154,7 @@ def api_speedtest_whoami():
     dev = db.find_device_by_ip(ip)
     host = hostlookup.clean(dev["hostname"]) if dev and dev.get("hostname") else None
     host = host or hostlookup.lookup(ip)
-    return jsonify(ip=ip, registered=bool(dev), name=dev["name"] if dev else None, hostname=host)
+    return jsonify(ip=ip, registered=bool(dev), name=dev["name"] if dev else None, hostname=host, label=LABELS.get(dev["label"]) if dev else None)
 
 @app.route("/api/speedtest/start", methods=["POST"])
 @login_required("admin", "operator")
@@ -1155,7 +1230,8 @@ def api_speedtest_result():
     dev = db.find_device_by_ip(ip)   # perangkat ditentukan server dari IP, bukan dari klien
     host = (hostlookup.clean(dev["hostname"]) if dev and dev.get("hostname") else None) or hostlookup.lookup(ip)
     rid = db.save_speedtest(ip, dev, g.user, ping, jitter, down, up,
-                            int(dur) if dur else None, int(streams) if streams else None, note, host)
+                            int(dur) if dur else None, int(streams) if streams else None,
+                            note, host, dev.get("label") if dev else None)
     _st_release(token)
     audit("speedtest.run", "success", g.user,
           object_type="device" if dev else None, object_id=str(dev["id"]) if dev else None,

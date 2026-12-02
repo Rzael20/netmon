@@ -136,8 +136,16 @@
     grid.className = "nm-detail-grid";
 
     addDetailItem(grid, "Hostname", device.hostname);
-    addDetailItem(grid, "IP Address", device.ip_address);
-    addDetailItem(grid, "MAC Address", device.mac_address);
+    if (Array.isArray(device.interfaces) && device.interfaces.length) {
+      device.interfaces.forEach((i) => {
+        const prefix = i.label || "Alamat";
+        addDetailItem(grid, `${prefix} · IP`, i.ip_address);
+        addDetailItem(grid, `${prefix} · MAC`, i.mac_address);
+      });
+    } else {
+      addDetailItem(grid, "IP Address", device.ip_address);
+      addDetailItem(grid, "MAC Address", device.mac_address);
+    }
     addDetailItem(grid, "Jenis Perangkat", device.device_type);
     addDetailItem(grid, "Lokasi", device.location);
     addDetailItem(grid, "Status", String(device.status || "unknown").toUpperCase());
@@ -263,17 +271,22 @@
 
       const device = result.device;
 
-      $("nm-device-id").value = device.id;
       $("nm-device-name").value = device.name || "";
       $("nm-device-ip").value = device.ip_address || "";
       $("nm-device-hostname").value = device.hostname || "";
-      $("nm-device-mac").value = device.mac_address || "";
       $("nm-device-type").value = device.device_type || "Other";
       $("nm-device-location").value = device.location || "";
-      $("nm-device-method").value = device.check_method || "auto";
-      $("nm-device-port").value = device.tcp_port ?? "";
       $("nm-device-description").value = device.description || "";
       $("nm-device-active").checked = Boolean(Number(device.is_active));
+
+      const list = $("nm-device-ifaces");
+      if (list) {
+        list.textContent = (result.interfaces || []).map(i =>
+          `${i.label_text ? i.label_text + ": " : ""}${i.ip_address}${i.mac_address ? " (" + i.mac_address + ")" : ""}`
+        ).join("  |  ") || "–";
+      }
+      const editLink = $("nm-device-edit-link");
+      if (editLink) editLink.href = `/devices/${encodeURIComponent(device.id)}/edit`;
 
       const interval = $("nm-device-interval");
       if (interval) {
@@ -303,13 +316,9 @@
 
     const payload = {
       name: $("nm-device-name").value.trim(),
-      ip_address: $("nm-device-ip").value.trim(),
       hostname: $("nm-device-hostname").value.trim(),
-      mac_address: $("nm-device-mac").value.trim(),
       device_type: $("nm-device-type").value,
       location: $("nm-device-location").value.trim(),
-      check_method: $("nm-device-method").value,
-      tcp_port: $("nm-device-port").value.trim(),
       description: $("nm-device-description").value.trim(),
       is_active: $("nm-device-active").checked ? "1" : "0"
     };
@@ -461,7 +470,7 @@
         data: {
           id: String(device.id),
           deviceId: device.id,
-          label: `${deviceName}\n${device.ip_address || ""}`,
+          interfaces: device.interfaces || [],
           icon,
           name: deviceName,
           hostname: device.hostname,
@@ -1065,29 +1074,15 @@
     }
   }
 
-  // Legenda lama (badge UP/DOWN/UNKNOWN di atas peta) disembunyikan,
-  // diganti legenda baru di bawah peta.
-  function hideOldLegend() {
-    const names = new Set(["UP", "DOWN", "UNKNOWN"]);
-
-    document.querySelectorAll("span, div, small, b, strong, li").forEach(el => {
-      if (el.closest(".nmx-legend")) return;
-      if (el.children.length === 0 && names.has(el.textContent.trim().toUpperCase())) {
-        el.style.display = "none";
-      }
-    });
-  }
-
+  // Legenda status di bawah peta, memakai badge bawaan aplikasi
   function buildLegend(stage) {
-    hideOldLegend();
-
     const legend = document.createElement("div");
     legend.className = "nmx-legend";
     legend.setAttribute("aria-label", "Legenda status");
 
-    [["up", "UP"], ["down", "DOWN"], ["unknown", "UNKNOWN"]].forEach(([key, text]) => {
+    [["up", "UP"], ["dn", "DOWN"], ["un", "UNKNOWN"]].forEach(([cls, text]) => {
       const item = document.createElement("span");
-      item.className = `nmx-legend-item nmx-legend-${key}`;
+      item.className = `b ${cls}`;
       item.textContent = text;
       legend.appendChild(item);
     });

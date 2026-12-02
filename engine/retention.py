@@ -16,11 +16,14 @@ def run_detail_retention():
                  (device_id, summary_date, latency_min_ms, latency_avg_ms, latency_max_ms,
                   avg_packet_loss, total_checks, failed_checks, uptime_pct)
                SELECT device_id, DATE(checked_at), MIN(latency_min_ms), AVG(latency_avg_ms),
-                      MAX(latency_max_ms), AVG(packet_loss_pct), COUNT(*), SUM(success = 0),
-                      100 * SUM(success = 1) / COUNT(*)
+                      MAX(latency_max_ms),
+                      AVG(CASE WHEN relevant = 1 THEN packet_loss_pct END),
+                      SUM(relevant = 1), SUM(relevant = 1 AND success = 0),
+                      100 * SUM(relevant = 1 AND success = 1) / SUM(relevant = 1)
                FROM check_results
                WHERE checked_at < DATE(UTC_TIMESTAMP() - INTERVAL %s DAY)
-               GROUP BY device_id, DATE(checked_at)""", (days,))
+               GROUP BY device_id, DATE(checked_at)
+               HAVING SUM(relevant = 1) > 0""", (days,))
         summaries = cur.rowcount
 
     deleted = 0

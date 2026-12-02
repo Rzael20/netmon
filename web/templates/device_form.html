@@ -2,14 +2,45 @@
 {% block crumb %}Home / Devices / {{ 'Add' if mode == 'new' else 'Edit' }}{% endblock %}
 {% block heading %}{{ 'Add Device' if mode == 'new' else 'Edit Device' }}{% endblock %}
 {% block content %}
+{% set rowerrs = errors.get('iface_rows') or [] %}
+{% macro iface_row(r, err, labels) %}
+<div class="if-row" data-row>
+  <input type="hidden" name="if_id" value="{{ r.get('id') or '' }}">
+  <div><label>Label</label>
+    <select class="in" name="if_label">
+      <option value="">Tanpa label</option>
+      {% for k, t in labels.items() %}<option value="{{ k }}" {{ 'selected' if r.get('label') == k }}>{{ t }}</option>{% endfor %}
+    </select></div>
+  <div><label>IP Address <span class="b un if-tag">Utama</span></label>
+    <input class="in" name="if_ip" value="{{ r.get('ip_address') or '' }}" placeholder="192.168.1.10" required></div>
+  <div><label>MAC (kosong = otomatis)</label>
+    <input class="in" name="if_mac" value="{{ r.get('mac_address') or '' }}" placeholder="AA:BB:CC:DD:EE:FF"></div>
+  <div><label>Metode cek</label>
+    {% set cm = r.get('check_method') or 'auto' %}
+    <select class="in" name="if_method">
+      <option value="auto" {{ 'selected' if cm == 'auto' }}>Auto (TCP, ICMP, ARP)</option>
+      <option value="icmp" {{ 'selected' if cm == 'icmp' }}>ICMP saja</option>
+      <option value="tcp" {{ 'selected' if cm == 'tcp' }}>TCP saja</option>
+      <option value="arp" {{ 'selected' if cm == 'arp' }}>ARP saja</option>
+    </select></div>
+  <div><label>Port TCP</label>
+    <input class="in" name="if_port" value="{{ r.get('tcp_port') or '' }}" placeholder="445"></div>
+  <div><button class="lk dg" type="button" data-remove>Hapus</button></div>
+  {% if err %}<div class="fe if-err">{{ err }}</div>{% endif %}
+</div>
+{% endmacro %}
+<style>
+  .if-row{display:grid;grid-template-columns:140px 1.3fr 1.3fr 170px 100px auto;gap:12px;align-items:end;
+          padding:12px;border:1px solid #E1E6ED;border-radius:10px;margin-bottom:10px}
+  .if-err{grid-column:1/-1;margin:0}
+  @media(max-width:1000px){.if-row{grid-template-columns:1fr 1fr}}
+</style>
 <div class="c">
 <form method="post">
   <input type="hidden" name="csrf" value="{{ csrf_token() }}">
   <div class="fg">
     <div><label for="name">Device Name</label><input class="in" id="name" name="name" value="{{ form.get('name','') }}" required>
       {% if errors.name %}<div class="fe">{{ errors.name }}</div>{% endif %}</div>
-    <div><label for="ip">IP Address</label><input class="in" id="ip" name="ip_address" value="{{ form.get('ip_address','') }}" placeholder="192.168.1.1" required>
-      {% if errors.ip_address %}<div class="fe">{{ errors.ip_address }}</div>{% endif %}</div>
     <div><label for="host">Hostname (kosongkan agar terdeteksi otomatis)</label>
       <input class="in" id="host" name="hostname" value="{{ form.get('hostname') or '' }}" maxlength="255">
       {% if errors.hostname %}<div class="fe">{{ errors.hostname }}</div>{% endif %}</div>
@@ -21,24 +52,21 @@
       {% if errors.device_type %}<div class="fe">{{ errors.device_type }}</div>{% endif %}</div>
     <div><label for="loc">Location / Group</label><input class="in" id="loc" name="location" value="{{ form.get('location','') }}">
       {% if errors.location %}<div class="fe">{{ errors.location }}</div>{% endif %}</div>
-    <label for="mac">MAC Address (kosongkan agar terisi otomatis lewat ARP)</label>
-      {% if errors.mac_address %}<div class="fe">{{ errors.mac_address }}</div>{% endif %}</div>
-    <div><label for="cm">Check Method</label>
-      {% set cm = form.get('check_method', 'auto') %}
-      <select class="in" id="cm" name="check_method">
-        <option value="auto" {{ 'selected' if cm == 'auto' }}>Auto: TCP → ICMP → ARP (disarankan)</option>
-        <option value="icmp" {{ 'selected' if cm == 'icmp' }}>ICMP Ping saja</option>
-        <option value="tcp" {{ 'selected' if cm == 'tcp' }}>TCP Port saja</option>
-        <option value="arp" {{ 'selected' if cm == 'arp' }}>ARP saja (satu segmen dengan server)</option>
-      </select>
-      {% if errors.check_method %}<div class="fe">{{ errors.check_method }}</div>{% endif %}</div>
-    <div><label for="port">TCP Port (wajib untuk TCP, opsional untuk Auto)</label><input class="in" id="port" name="tcp_port" value="{{ form.get('tcp_port','') }}" placeholder="445">
-      {% if errors.tcp_port %}<div class="fe">{{ errors.tcp_port }}</div>{% endif %}</div>
     {% if user.role == 'admin' %}
     <div><label for="iv">Interval (detik, kosong = default)</label><input class="in" id="iv" name="interval_seconds" value="{{ form.get('interval_seconds','') }}" placeholder="300">
       {% if errors.interval_seconds %}<div class="fe">{{ errors.interval_seconds }}</div>{% endif %}</div>
     {% endif %}
   </div>
+
+  <h2 style="margin:22px 0 4px">Alamat Jaringan</h2>
+  <div class="m" style="margin-bottom:10px">Satu perangkat bisa punya beberapa alamat (misalnya Ethernet dan Wi-Fi). Perangkat dianggap UP jika salah satu alamat merespons. Baris pertama menjadi alamat utama.</div>
+  {% if errors.interfaces %}<div class="fe" style="margin-bottom:8px">{{ errors.interfaces }}</div>{% endif %}
+  <div id="if-list">
+    {% for r in iface_rows %}{{ iface_row(r, rowerrs[loop.index0] if loop.index0 < rowerrs|length else none, labels) }}{% endfor %}
+  </div>
+  <template id="if-tpl">{{ iface_row({'label': 'wifi', 'check_method': 'auto'}, none, labels) }}</template>
+  <p><button class="btn2" id="if-add" type="button">+ Tambah alamat</button></p>
+
   <p><label for="desc">Description</label><textarea class="in" id="desc" name="description" rows="3" style="width:100%">{{ form.get('description','') }}</textarea>
     {% if errors.description %}<div class="fe">{{ errors.description }}</div>{% endif %}</p>
   <p><label style="display:flex;gap:8px;align-items:center;font-size:14px;color:#14202E">
@@ -47,4 +75,24 @@
   <div class="bar"><button class="btn" type="submit">Save</button><a class="btn2" href="{{ url_for('devices') }}">Cancel</a></div>
 </form>
 </div>
+<script>
+(function () {
+  const list = document.getElementById('if-list'), tpl = document.getElementById('if-tpl'),
+        add = document.getElementById('if-add'), MAX = {{ max_ifaces }};
+  function refresh() {
+    const rows = list.querySelectorAll('[data-row]');
+    rows.forEach((r, i) => {
+      r.querySelector('.if-tag').hidden = i !== 0;
+      r.querySelector('[data-remove]').hidden = rows.length === 1;
+    });
+    add.disabled = rows.length >= MAX;
+  }
+  add.addEventListener('click', () => { list.appendChild(tpl.content.cloneNode(true)); refresh(); });
+  list.addEventListener('click', e => {
+    const b = e.target.closest('[data-remove]');
+    if (b) { b.closest('[data-row]').remove(); refresh(); }
+  });
+  refresh();
+})();
+</script>
 {% endblock %}

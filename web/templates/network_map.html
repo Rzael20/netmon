@@ -1,4 +1,3 @@
-
 {% extends "layout.html" %}
 
 {% block crumb %}Monitoring / Network Map{% endblock %}
@@ -39,12 +38,6 @@
 <div class="c nm-map-card">
   <div class="hd nm-toolbar">
     <div class="bar">
-      <span class="b up">UP</span>
-      <span class="b dn">DOWN</span>
-      <span class="b un">UNKNOWN</span>
-    </div>
-    <div class="bar">
-      <button class="btn2" id="nm-fit" type="button">Fit View</button>
       {% if user.role in ('admin', 'operator') %}
       <span class="m"></span>
       {% else %}
@@ -121,8 +114,7 @@
 <div id="nm-device-modal" class="nm-modal" hidden>
   <div class="nm-modal-backdrop" data-close-device-modal></div>
 
-  <div class="nm-modal-dialog" role="dialog"
-       aria-modal="true" aria-labelledby="nm-device-title">
+  <div class="nm-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="nm-device-title">
 
     <div class="hd">
       <h2 id="nm-device-title">Edit Perangkat</h2>
@@ -139,19 +131,8 @@
         </div>
 
         <div>
-          <label for="nm-device-ip">IP Address</label>
-          <input class="in" id="nm-device-ip" required>
-        </div>
-
-        <div>
           <label for="nm-device-hostname">Hostname</label>
           <input class="in" id="nm-device-hostname" maxlength="255">
-        </div>
-
-        <div>
-          <label for="nm-device-mac">MAC Address</label>
-          <input class="in" id="nm-device-mac"
-                 placeholder="AA:BB:CC:DD:EE:FF">
         </div>
 
         <div>
@@ -168,38 +149,26 @@
         </div>
 
         <div>
+          <label>Alamat Jaringan</label>
+          <div id="nm-device-ifaces" class="m">–</div>
+          <a class="lk" id="nm-device-edit-link" href="#">Kelola alamat (IP, MAC, label) di halaman Edit Device</a>
+        </div>
+
+        <div>
           <label for="nm-device-location">Lokasi</label>
           <input class="in" id="nm-device-location" maxlength="100">
-        </div>
-
-        <div>
-          <label for="nm-device-method">Metode Pemeriksaan</label>
-          <select class="in" id="nm-device-method">
-            <option value="auto">Auto</option>
-            <option value="icmp">ICMP</option>
-            <option value="tcp">TCP</option>
-            <option value="arp">ARP</option>
-          </select>
-        </div>
-
-        <div>
-          <label for="nm-device-port">Port TCP</label>
-          <input class="in" id="nm-device-port"
-                 type="number" min="1" max="65535">
         </div>
 
         {% if user.role == 'admin' %}
         <div>
           <label for="nm-device-interval">Interval Pemeriksaan (detik)</label>
-          <input class="in" id="nm-device-interval"
-                 type="number" min="60" max="86400">
+          <input class="in" id="nm-device-interval" type="number" min="60" max="86400">
         </div>
         {% endif %}
 
         <div>
           <label for="nm-device-description">Deskripsi</label>
-          <textarea class="in" id="nm-device-description"
-                    maxlength="500" rows="3"></textarea>
+          <textarea class="in" id="nm-device-description" maxlength="500" rows="3"></textarea>
         </div>
 
         <div>
@@ -228,11 +197,9 @@
 </div>
 {% endif %}
 
-<div id="nm-config"
-     data-csrf="{{ csrf_token() }}"
-     data-editable="{{ 'true' if user.role in ('admin', 'operator') else 'false' }}"
-     data-admin="{{ 'true' if user.role == 'admin' else 'false' }}"
-     hidden></div>
+<div id="nm-config" data-csrf="{{ csrf_token() }}"
+  data-editable="{{ 'true' if user.role in ('admin', 'operator') else 'false' }}"
+  data-admin="{{ 'true' if user.role == 'admin' else 'false' }}" hidden></div>
 {% endblock %}
 
 {% block content_scripts %}

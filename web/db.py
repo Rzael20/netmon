@@ -1,3 +1,4 @@
+import re
 import json
 import os
 from contextlib import contextmanager
@@ -12,7 +13,11 @@ load_dotenv()
 WIB = ZoneInfo("Asia/Jakarta")
 
 class DuplicateIP(Exception):
-    pass
+    """args[0] berisi IP yang bentrok (kalau terbaca dari pesan MySQL)."""
+
+LABELS = {"ethernet": "Ethernet", "wifi": "Wi-Fi", "other": "Lainnya"}
+DEVICE_FIELDS = ["name", "hostname", "hostname_source", "device_type", "location", "description",
+                 "interval_seconds", "is_active"]
 
 def utcnow():
     return datetime.now(timezone.utc).replace(tzinfo=None)
@@ -138,6 +143,32 @@ def _overview(cur):
             "last_check_full": wib(r["last_check_at"]),
             "last_connect_full": wib(r["last_connect_at"]),
         })
+    cur.execute("SELECT * FROM device_interfaces ORDER BY device_id, is_primary DESC, id")
+    by_dev = {}
+    for i in cur.fetchall():
+        by_dev.setdefault(i["device_id"], []).append(i)
+    for d in devices:
+        raw = by_dev.get(d["id"], [])
+        ups = [i for i in raw if i["status"] == "up" and i["last_connect_at"]]
+        act = max(ups, key=lambda i: i["last_connect_at"]) if ups else None
+        d["interfaces"] = [{
+            "id": i["id"], "label": i["label"], "label_text": LABELS.get(i["label"]),
+            "is_primary": bool(i["is_primary"]), "ip_address": i["ip_address"],
+            "mac_address": i["mac_address"], "mac_source": i["mac_source"],
+            "mac_observed": i["mac_observed"],
+            "mac_mismatch": bool(i["mac_address"] and i["mac_observed"]
+                                 and i["mac_address"] != i["mac_observed"]),
+            "check_method": i["check_method"], "tcp_port": i["tcp_port"], "status": i["status"],
+            "latency_ms": float(i["last_latency_ms"]) if i["last_latency_ms"] is not None else None,
+            "last_check_at": wib_short(i["last_check_at"]),
+            "active": act is not None and i["id"] == act["id"],
+        } for i in raw]
+        d["active_via"] = None
+        if act is not None and d["status"] == "up":
+            d["active_via"] = {"label_text": LABELS.get(act["label"]), "ip_address": act["ip_address"]}
+        d["display_ip"] = act["ip_address"] if d["active_via"] else d["ip_address"]
+        d["all_ips"] = " ".join(i["ip_address"] for i in raw)
+        d["all_macs"] = " ".join(i["mac_address"] or "" for i in raw)
     summary["total"] = len(devices)
     return engine, devices, summary
 
@@ -211,26 +242,34 @@ def get_device(did):
 def _is_dup(e):
     return bool(e.args) and e.args[0] == 1062
 
+def _dup_value(e):
+    m = re.search(r"Duplicate entry '([^']*)'", str(e.args[1]) if len(e.args) > 1 else "")
+    return m.group(1) if m else ""
+
+def get_interfaces(did):
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT * FROM device_interfaces WHERE device_id = %s ORDER BY is_primary DESC, id", (did,))
+        return cur.fetchall()
+
+_IF_INSERT = """INSERT INTO device_interfaces
+    (device_id, label, is_primary, ip_address, mac_address, mac_source, check_method, tcp_port)
+    VALUES (%s,%s,%s,%s,%s,%s,%s,%s)"""
+
 def create_device(d):
     try:
         with connection() as conn, conn.cursor() as cur:
             cur.execute(
                 f"INSERT INTO devices ({', '.join(FIELDS)}) VALUES ({', '.join(['%s'] * len(FIELDS))})",
                 [d[f] for f in FIELDS])
-
             did = cur.lastrowid
-
-            # Jadwalkan deteksi identitas pertama untuk perangkat baru.
-            cur.execute(
-                "UPDATE devices SET identity_next_at = UTC_TIMESTAMP(3) WHERE id = %s",
-                (did,)
-            )
-
+            cur.execute("UPDATE devices SET identity_next_at = UTC_TIMESTAMP(3) WHERE id = %s", (did,))
+            for n, i in enumerate(d["interfaces"]):
+                cur.execute(_IF_INSERT, (did, i["label"], 1 if n == 0 else 0, i["ip_address"],
+                                         i["mac_address"], i["mac_source"], i["check_method"], i["tcp_port"]))
             return did
-
     except pymysql.err.IntegrityError as e:
         if _is_dup(e):
-            raise DuplicateIP()
+            raise DuplicateIP(_dup_value(e))
         raise
 
 def _close_open_incident(cur, did, note):
@@ -242,34 +281,91 @@ def _close_open_incident(cur, did, note):
            WHERE device_id = %s AND recovered_at IS NULL""", (note, did))
 
 def update_device(did, d):
-    """Mengembalikan dict perubahan, atau None jika perangkat tidak ada."""
+    """Mengembalikan dict perubahan, atau None jika perangkat tidak ada.
+    d['interfaces'] = None berarti alamat tidak disentuh (hanya data perangkat yang berubah)."""
+    d = dict(d)
     try:
         with connection() as conn, conn.cursor() as cur:
             cur.execute("SELECT * FROM devices WHERE id = %s FOR UPDATE", (did,))
             old = cur.fetchone()
             if old is None:
                 return None
-            changes = {f: [old[f], d[f]] for f in FIELDS if old[f] != d[f]}
-            reset = bool({"ip_address", "check_method", "tcp_port", "is_active"} & set(changes))
-            if reset:
-                note = ("Perangkat dinonaktifkan" if "is_active" in changes and not d["is_active"]
-                        else "Konfigurasi perangkat diubah")
-                _close_open_incident(cur, did, note)
-            extra = ", status='unknown', consecutive_failures=0, next_check_at=NULL" if reset else ""
-            if "ip_address" in changes:   # IP berganti: dianggap perangkat baru, deteksi ulang sekali
-                extra += ", mac_observed=NULL, identity_checked_at=NULL"
-                if d["hostname_source"] != "manual":
-                    extra += ", hostname=NULL, hostname_source=NULL"
-            elif (("mac_address" in changes and d["mac_address"] is None)
-                  or ("hostname" in changes and d["hostname"] is None)):   # dikosongkan: deteksi ulang
-                extra += ", identity_checked_at=NULL"
+            ifaces, changes, primary_ip_changed = d.get("interfaces"), {}, False
+
+            if ifaces is not None:
+                cur.execute("SELECT * FROM device_interfaces WHERE device_id = %s ORDER BY id FOR UPDATE", (did,))
+                olds = {i["id"]: i for i in cur.fetchall()}
+                keep = {i["id"] for i in ifaces if i.get("id")}
+                gone = [oid for oid in olds if oid not in keep]
+                if gone:
+                    marks = ",".join(["%s"] * len(gone))
+                    cur.execute(f"DELETE FROM device_interfaces WHERE id IN ({marks})", gone)
+                    changes["alamat_dihapus"] = [olds[g]["ip_address"] for g in gone]
+                cur.execute("UPDATE device_interfaces SET is_primary = 0 WHERE device_id = %s", (did,))
+                for n, i in enumerate(ifaces):
+                    prim, o = (1 if n == 0 else 0), olds.get(i.get("id"))
+                    if o is None:
+                        cur.execute(_IF_INSERT, (did, i["label"], prim, i["ip_address"], i["mac_address"],
+                                                 i["mac_source"], i["check_method"], i["tcp_port"]))
+                        changes.setdefault("alamat_ditambah", []).append(i["ip_address"])
+                        continue
+                    extra = ""
+                    if (o["ip_address"], o["check_method"], o["tcp_port"]) != \
+                            (i["ip_address"], i["check_method"], i["tcp_port"]):
+                        # alamat/metode berubah: dianggap baru, status dan deteksi diulang
+                        extra = (", status='unknown', consecutive_failures=0, fail_since=NULL, "
+                                 "next_check_at=NULL, mac_observed=NULL, identity_checked_at=NULL")
+                        changes.setdefault("alamat_diubah", []).append([o["ip_address"], i["ip_address"]])
+                        if prim and o["ip_address"] != i["ip_address"]:
+                            primary_ip_changed = True
+                    else:
+                        if i["mac_address"] is None and o["mac_address"] is not None:   # dikosongkan: deteksi ulang
+                            extra = ", identity_checked_at = NULL"
+                        if (o["label"], o["mac_address"]) != (i["label"], i["mac_address"]):
+                            changes.setdefault("alamat_diedit", []).append(i["ip_address"])
+                    cur.execute(
+                        f"""UPDATE device_interfaces SET label=%s, is_primary=%s, ip_address=%s,
+                            mac_address=%s, mac_source=%s, check_method=%s, tcp_port=%s{extra} WHERE id=%s""",
+                        (i["label"], prim, i["ip_address"], i["mac_address"], i["mac_source"],
+                         i["check_method"], i["tcp_port"], o["id"]))
+
+            if primary_ip_changed and d["hostname_source"] != "manual":
+                d["hostname"], d["hostname_source"] = None, None   # IP utama berganti: deteksi ulang
+            changes.update({f: [old[f], d[f]] for f in DEVICE_FIELDS if old[f] != d[f]})
+            active_changed = "is_active" in changes
+            if "hostname" in changes and d["hostname"] is None:
+                cur.execute("UPDATE device_interfaces SET identity_checked_at = NULL "
+                            "WHERE device_id = %s AND is_primary = 1", (did,))
+
+            sets = [f"{f} = %s" for f in DEVICE_FIELDS]
+            args = [d[f] for f in DEVICE_FIELDS]
+            if active_changed:
+                cur.execute("""UPDATE device_interfaces SET status='unknown', consecutive_failures=0,
+                               fail_since=NULL, next_check_at=NULL WHERE device_id = %s""", (did,))
+                _close_open_incident(cur, did, "Perangkat dinonaktifkan" if not d["is_active"]
+                                     else "Konfigurasi perangkat diubah")
+                sets += ["status = 'unknown'", "consecutive_failures = 0", "next_check_at = NULL"]
+            elif ifaces is not None:
+                cur.execute("SELECT status, consecutive_failures FROM device_interfaces WHERE device_id = %s", (did,))
+                rows = cur.fetchall()
+                sts = [r["status"] for r in rows]
+                agg = "up" if "up" in sts else ("down" if "down" in sts else "unknown")
+                if agg != "down":
+                    _close_open_incident(cur, did, "Konfigurasi perangkat diubah")
+                sets += ["status = %s", "consecutive_failures = %s"]
+                args += [agg, min((r["consecutive_failures"] for r in rows), default=0)]
+            cur.execute(f"UPDATE devices SET {', '.join(sets)} WHERE id = %s", args + [did])
+
+            # salin alamat utama ke kolom perangkat (dipakai daftar, peta, dan insiden)
             cur.execute(
-                f"UPDATE devices SET {', '.join(f + '=%s' for f in FIELDS)}{extra} WHERE id = %s",
-                [d[f] for f in FIELDS] + [did])
+                """UPDATE devices d JOIN device_interfaces i ON i.device_id = d.id AND i.is_primary = 1
+                   SET d.ip_address = i.ip_address, d.mac_address = i.mac_address, d.mac_source = i.mac_source,
+                       d.mac_observed = i.mac_observed, d.check_method = i.check_method, d.tcp_port = i.tcp_port
+                   WHERE d.id = %s""", (did,))
             return changes
     except pymysql.err.IntegrityError as e:
         if _is_dup(e):
-            raise DuplicateIP()
+            raise DuplicateIP(_dup_value(e))
         raise
 
 def delete_device(did):
@@ -327,7 +423,7 @@ def check_status(ids, since):
         cur.execute(
             f"""SELECT id, name, ip_address, status, last_latency_ms, last_packet_loss,
                        consecutive_failures, last_check_at,
-                       (last_check_at IS NOT NULL AND last_check_at >= %s) AS done
+                       (last_check_at IS NOT NULL AND last_check_at >= %s AND manual_requested_at IS NULL) AS done
                 FROM devices WHERE id IN ({marks})""", [since] + ids)
         devs = [{
             "id": r["id"], "name": r["name"], "ip_address": r["ip_address"], "status": r["status"],
@@ -470,22 +566,26 @@ def list_checks(device_id=None, result="", kind="", since=None, until=None, page
         where.append("r.checked_at < %s"); args.append(until)
     w = (" WHERE " + " AND ".join(where)) if where else ""
     with connection() as conn, conn.cursor() as cur:
+        # ringkasan hanya menghitung pemeriksaan yang relevan (bukan alamat yang sedang tidak dipakai)
         cur.execute(
-            f"""SELECT COUNT(*) AS n, SUM(r.success = 0) AS failed, AVG(r.latency_avg_ms) AS lat
+            f"""SELECT SUM(r.relevant = 1) AS n, SUM(r.success = 0 AND r.relevant = 1) AS failed,
+                       AVG(r.latency_avg_ms) AS lat
                 FROM check_results r{w}""", args)
         a = cur.fetchone()
         agg = {"total": int(a["n"] or 0), "failed": int(a["failed"] or 0),
                "lat": round(float(a["lat"]), 1) if a["lat"] is not None else None}
         cur.execute(
             f"""SELECT r.checked_at, r.check_kind, r.method, r.success, r.latency_avg_ms,
-                       r.packet_loss_pct, r.status_after, d.id AS device_id, d.name, d.ip_address
-                FROM check_results r JOIN devices d ON d.id = r.device_id{w}
+                       r.packet_loss_pct, r.status_after, r.relevant, d.id AS device_id, d.name,
+                       COALESCE(i.ip_address, d.ip_address) AS ip_address, i.label
+                FROM check_results r JOIN devices d ON d.id = r.device_id
+                LEFT JOIN device_interfaces i ON i.id = r.interface_id{w}
                 ORDER BY r.checked_at DESC, r.id DESC LIMIT %s OFFSET %s""",
             args + [per_page, (page - 1) * per_page])
         rows = [{
             "time": wib(r["checked_at"]), "device_id": r["device_id"], "name": r["name"],
-            "ip": r["ip_address"], "kind": r["check_kind"], "method": r["method"],
-            "ok": bool(r["success"]),
+            "ip": r["ip_address"], "label_text": LABELS.get(r["label"]), "relevant": bool(r["relevant"]),
+            "kind": r["check_kind"], "method": r["method"], "ok": bool(r["success"]),
             "latency_ms": float(r["latency_avg_ms"]) if r["latency_avg_ms"] is not None else None,
             "loss": r["packet_loss_pct"], "status": r["status_after"],
         } for r in cur.fetchall()]
@@ -542,7 +642,7 @@ def device_series(did, rng):
                 """SELECT FLOOR(UNIX_TIMESTAMP(checked_at) / 3600) * 3600 AS b,
                           AVG(latency_avg_ms) AS lat, AVG(packet_loss_pct) AS loss,
                           SUM(success = 0) AS fails
-                   FROM check_results WHERE device_id = %s AND checked_at >= %s
+                   FROM check_results WHERE device_id = %s AND checked_at >= %s AND relevant = 1
                    GROUP BY b ORDER BY b""", (did, since))
             points = [{
                 "t": int(r["b"]) * 1000,
@@ -552,7 +652,7 @@ def device_series(did, rng):
         else:
             cur.execute(
                 """SELECT checked_at, success, latency_avg_ms, packet_loss_pct
-                   FROM check_results WHERE device_id = %s AND checked_at >= %s
+                   FROM check_results WHERE device_id = %s AND checked_at >= %s AND relevant = 1
                    ORDER BY checked_at LIMIT 2000""", (did, since))
             points = [{
                 "t": ms(r["checked_at"]),
@@ -566,7 +666,7 @@ def device_stats(did, hours=24):
     with connection() as conn, conn.cursor() as cur:
         cur.execute(
             """SELECT COUNT(*) AS n, AVG(packet_loss_pct) AS loss, SUM(success = 0) AS fails
-               FROM check_results WHERE device_id = %s AND checked_at >= %s""", (did, since))
+               FROM check_results WHERE device_id = %s AND checked_at >= %s AND relevant = 1""", (did, since))
         r = cur.fetchone()
     n = int(r["n"] or 0)
     if not n:
@@ -631,13 +731,14 @@ def app_info():
     }
 
 def request_identity(ids=None):
-    """Menandai perangkat agar dideteksi ulang oleh engine. ids=None: semua perangkat aktif."""
+    """Menandai alamat perangkat agar dideteksi ulang oleh engine. ids=None: semua perangkat aktif."""
     with connection() as conn, conn.cursor() as cur:
         if ids is None:
-            cur.execute("UPDATE devices SET identity_checked_at = NULL WHERE is_active = 1")
+            cur.execute("""UPDATE device_interfaces i JOIN devices d ON d.id = i.device_id
+                           SET i.identity_checked_at = NULL WHERE d.is_active = 1""")
         else:
             marks = ",".join(["%s"] * len(ids))
-            cur.execute(f"UPDATE devices SET identity_checked_at = NULL WHERE id IN ({marks})", ids)
+            cur.execute(f"UPDATE device_interfaces SET identity_checked_at = NULL WHERE device_id IN ({marks})", ids)
         return cur.rowcount
 
 # ---------- network topology ----------
@@ -655,8 +756,21 @@ def get_topology():
                LEFT JOIN topology_nodes n ON n.device_id = d.id
                ORDER BY d.name"""
         )
+        device_rows = cur.fetchall()      # diambil dulu, sebelum query lain memakai kursor yang sama
+
+        cur.execute(
+            """SELECT device_id, label, ip_address, mac_address, status, last_connect_at
+               FROM device_interfaces ORDER BY device_id, is_primary DESC, id"""
+        )
+        ifs = {}
+        for i in cur.fetchall():
+            ifs.setdefault(i["device_id"], []).append(i)
+
         nodes = []
-        for r in cur.fetchall():
+        for r in device_rows:
+            mine = ifs.get(r["id"], [])
+            ups = sorted([x for x in mine if x["status"] == "up" and x["last_connect_at"]],
+                         key=lambda x: x["last_connect_at"], reverse=True)
             nodes.append({
                 "id": r["id"],
                 "name": r["name"],
@@ -665,6 +779,30 @@ def get_topology():
                 "device_type": r["device_type"],
                 "location": r["location"],
                 "mac_address": r["mac_address"],
+                "interfaces": [{"label": LABELS.get(x["label"]), "ip_address": x["ip_address"],
+                                "mac_address": x["mac_address"], "status": x["status"]} for x in mine],
+                "display_ip": ups[0]["ip_address"] if ups else r["ip_address"],
+                "status": r["status"],
+                "is_active": bool(r["is_active"]),
+                "last_check_at": wib(r["last_check_at"]),
+                "position_x": float(r["position_x"]) if r["position_x"] is not None else None,
+                "position_y": float(r["position_y"]) if r["position_y"] is not None else None,
+            })
+
+            nodes.append({
+                "id": r["id"],
+                "name": r["name"],
+                "hostname": r["hostname"],
+                "ip_address": r["ip_address"],
+                "device_type": r["device_type"],
+                "location": r["location"],
+                "mac_address": r["mac_address"],
+                "interfaces": [{"label": LABELS.get(i["label"]), "ip_address": i["ip_address"],
+                              "mac_address": i["mac_address"], "status": i["status"]}
+                            for i in ifs.get(r["id"], [])],
+                "display_ip": next((i["ip_address"] for i in sorted(
+                    [x for x in ifs.get(r["id"], []) if x["status"] == "up" and x["last_connect_at"]],
+                    key=lambda x: x["last_connect_at"], reverse=True)), r["ip_address"]),
                 "status": r["status"],
                 "is_active": bool(r["is_active"]),
                 "last_check_at": wib(r["last_check_at"]),
@@ -813,20 +951,21 @@ def delete_topology_link(link_id):
 # ---------- speedtest (klien ke server ONMS) ----------
 def find_device_by_ip(ip):
     with connection() as conn, conn.cursor() as cur:
-        cur.execute("SELECT id, name, ip_address, hostname FROM devices WHERE ip_address = %s", (ip,))
+        cur.execute("""SELECT d.id, d.name, d.ip_address, d.hostname, i.label
+                       FROM device_interfaces i JOIN devices d ON d.id = i.device_id
+                       WHERE i.ip_address = %s""", (ip,))
         return cur.fetchone()
 
 def save_speedtest(ip, dev, user, ping, jitter, download, upload, duration, streams,
-                   note=None, hostname=None):
+                   note=None, hostname=None, label=None):
     with connection() as conn, conn.cursor() as cur:
         cur.execute(
             """INSERT INTO speedtest_results
-               (device_id, device_name, client_ip, client_hostname, user_id, username, ping_ms,
-                jitter_ms, download_mbps, upload_mbps, duration_seconds, streams, note)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-            (dev["id"] if dev else None, dev["name"] if dev else None, ip, hostname,
-             user["id"], user["username"], ping, jitter, download, upload,
-             duration, streams, note))
+               (device_id, device_name, client_ip, client_hostname, client_label, user_id, username,
+                ping_ms, jitter_ms, download_mbps, upload_mbps, duration_seconds, streams, note)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (dev["id"] if dev else None, dev["name"] if dev else None, ip, hostname, label,
+             user["id"], user["username"], ping, jitter, download, upload, duration, streams, note))
         return cur.lastrowid
 
 def list_speedtests(limit=50):
@@ -837,7 +976,7 @@ def list_speedtests(limit=50):
         return [{
             "time": wib(r["created_at"]), "device_id": r["device_id"],
             "device_name": r["device_name"], "hostname": r["client_hostname"],
-            "label": r["client_hostname"] or r["device_name"],
+            "label": r["client_hostname"] or r["device_name"], "conn": LABELS.get(r["client_label"]),
             "ip": r["client_ip"], "username": r["username"],
             "ping": f(r["ping_ms"]), "jitter": f(r["jitter_ms"]),
             "down": f(r["download_mbps"]), "up": f(r["upload_mbps"]), "note": r["note"],

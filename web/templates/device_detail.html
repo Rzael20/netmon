@@ -6,38 +6,95 @@
 {% set col = {'up':'#1E7B3A','down':'#B3261E'}.get(dev.status, '#6B7785') %}
 <div class="c">
   <div class="hd">
-    <div class="bar">{{ badge(dev.status) }}<span class="m">{{ dev.description or 'Tanpa deskripsi' }}</span></div>
+    <div class="bar">{{ badge(dev.status) }}<span class="m">{{ dev.description or 'Tanpa deskripsi' }}</span>{% if
+      dev.active_via %}<span class="b un">Aktif via {{ dev.active_via.label_text or '–' }} · {{
+        dev.active_via.ip_address }}</span>{% endif %}</div>
     {% if user.role in ('admin', 'operator') %}<span class="bar">
       <form class="inline" method="post" action="{{ url_for('device_identify', did=dev.id) }}">
-        <input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn2" type="submit">Detect Hostname &amp; MAC</button></form>
-      <a class="btn" href="{{ url_for('device_edit', did=dev.id) }}">Edit Device</a></span>{% endif %}
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn2" type="submit">Detect Hostname
+          &amp; MAC</button>
+      </form>
+      <a class="btn" href="{{ url_for('device_edit', did=dev.id) }}">Edit Device</a>
+    </span>{% endif %}
   </div>
   <div class="cards" style="margin-top:14px">
-    <div><div class="k">IP Address</div>{{ dev.ip_address }}</div>
-    <div><div class="k">Hostname</div>{{ dev.hostname or '–' }}{% if dev.hostname_source %} <span class="m">({{ dev.hostname_source|upper }})</span>{% endif %}</div>
-    <div><div class="k">MAC Address</div>{{ dev.mac_address or 'Belum terdeteksi' }}{% if dev.mac_source == 'auto' %} <span class="m">(otomatis)</span>{% endif %}
-      {% if dev.mac_mismatch %}<div class="fe">Terdeteksi {{ dev.mac_observed }}, berbeda dari yang terdaftar.</div>{% endif %}</div>
-    <div><div class="k">Device Type</div>{{ dev.device_type }}</div>
-    <div><div class="k">Location</div>{{ dev.location or '–' }}</div>
-    <div><div class="k">Check Method</div>{{ dev.check_method|upper }}{% if dev.check_method == 'auto' and dev.last_method %} <span class="m">(terakhir: {{ dev.last_method|upper }})</span>{% endif %}{% if dev.tcp_port %} <span class="m">port {{ dev.tcp_port }}</span>{% endif %}</div>
-    <div><div class="k">Monitoring</div>{% if dev.is_active %}Enabled · setiap {{ dev.effective_interval }} detik{% else %}Disabled{% endif %}</div>
+    <div>
+      <div class="k">Hostname</div>{{ dev.hostname or '–' }}{% if dev.hostname_source %} <span class="m">({{
+        dev.hostname_source|upper }})</span>{% endif %}
+    </div>
+    <div>
+      <div class="k">Device Type</div>{{ dev.device_type }}
+    </div>
+    <div>
+      <div class="k">Location</div>{{ dev.location or '–' }}
+    </div>
+    <div>
+      <div class="k">Monitoring</div>{% if dev.is_active %}Enabled · setiap {{ dev.effective_interval }} detik{% else
+      %}Disabled{% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="c">
+  <h2>Alamat Jaringan</h2>
+  <div class="sc">
+    <table style="min-width:780px">
+      <thead>
+        <tr>
+          <th>Label</th>
+          <th>IP Address</th>
+          <th>MAC Address</th>
+          <th>Metode</th>
+          <th>Status</th>
+          <th>Latency</th>
+          <th>Last Check</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for i in dev.interfaces %}
+        <tr>
+          <td>{{ i.label_text or '–' }}{% if i.is_primary %} <span class="m">utama</span>{% endif %}</td>
+          <td>{{ i.ip_address }}</td>
+          <td>{{ i.mac_address or 'Belum terdeteksi' }}{% if i.mac_source == 'auto' %} <span
+              class="m">(otomatis)</span>{% endif %}{% if i.mac_mismatch %} <span class="b dn"
+              title="MAC terdeteksi: {{ i.mac_observed }}">Berbeda</span>{% endif %}</td>
+          <td>{{ i.check_method|upper }}{% if i.tcp_port %} <span class="m">port {{ i.tcp_port }}</span>{% endif %}</td>
+          <td>{{ badge(i.status) }}{% if i.active %} <span class="m">aktif</span>{% endif %}</td>
+          <td>{% if i.latency_ms is not none %}{{ '%.1f'|format(i.latency_ms) }} ms{% else %}–{% endif %}</td>
+          <td>{{ i.last_check_at or '–' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
   </div>
 </div>
 
 <div class="cards">
-  <div class="c" style="border-top:3px solid {{ col }}"><div class="k">Current Status</div>
+  <div class="c" style="border-top:3px solid col">
+    <div class="k">Current Status</div>
     <div class="n" style="font-size:20px;margin-top:6px">{{ badge(dev.status) }}</div>
-    {% if dev.status == 'down' %}<div class="m">Tidak merespons metode pemeriksaan; bisa juga karena ICMP diblokir.</div>{% endif %}</div>
-  <div class="c" style="border-top:3px solid #0E7C86"><div class="k">Current Latency</div>
+    {% if dev.status == 'down' %}<div class="m">Tidak merespons metode pemeriksaan; bisa juga karena ICMP diblokir.
+    </div>{% endif %}
+  </div>
+  <div class="c" style="border-top:3px solid #0E7C86">
+    <div class="k">Current Latency</div>
     <div class="n">{% if dev.latency_ms is not none %}{{ '%.1f'|format(dev.latency_ms) }} ms{% else %}–{% endif %}</div>
-    <div class="m">pemeriksaan terakhir</div></div>
-  <div class="c" style="border-top:3px solid #0E7C86"><div class="k">Packet Loss</div>
+    <div class="m">pemeriksaan terakhir</div>
+  </div>
+  <div class="c" style="border-top:3px solid #0E7C86">
+    <div class="k">Packet Loss</div>
     <div class="n">{% if dev.packet_loss is not none %}{{ dev.packet_loss }}%{% else %}–{% endif %}</div>
-    <div class="m">pemeriksaan terakhir{% if stats %} · rata-rata 24 jam: {{ stats.avg_loss }}% ({{ stats.checks }} pemeriksaan, {{ stats.success_rate }}% berhasil){% endif %}</div></div>
-  <div class="c" style="border-top:3px solid #0E7C86"><div class="k">Last Check</div>
-    <div class="n" style="font-size:16px;margin-top:8px">{{ dev.last_check_full or '–' }}</div></div>
-  <div class="c" style="border-top:3px solid #0E7C86"><div class="k">Last Connect</div>
-    <div class="n" style="font-size:16px;margin-top:8px">{{ dev.last_connect_full or '–' }}</div></div>
+    <div class="m">pemeriksaan terakhir{% if stats %} · rata-rata 24 jam: {{ stats.avg_loss }}% ({{ stats.checks }}
+      pemeriksaan, {{ stats.success_rate }}% berhasil){% endif %}</div>
+  </div>
+  <div class="c" style="border-top:3px solid #0E7C86">
+    <div class="k">Last Check</div>
+    <div class="n" style="font-size:16px;margin-top:8px">{{ dev.last_check_full or '–' }}</div>
+  </div>
+  <div class="c" style="border-top:3px solid #0E7C86">
+    <div class="k">Last Connect</div>
+    <div class="n" style="font-size:16px;margin-top:8px">{{ dev.last_connect_full or '–' }}</div>
+  </div>
 </div>
 
 <div class="hd">
@@ -49,24 +106,35 @@
   </span>
 </div>
 <div class="g2">
-  <div class="c"><h2>Latency History</h2><div id="ch-lat" class="m">Memuat…</div></div>
-  <div class="c"><h2>Packet Loss History</h2><div id="ch-loss" class="m">Memuat…</div></div>
+  <div class="c">
+    <h2>Latency History</h2>
+    <div id="ch-lat" class="m">Memuat…</div>
+  </div>
+  <div class="c">
+    <h2>Packet Loss History</h2>
+    <div id="ch-loss" class="m">Memuat…</div>
+  </div>
 </div>
 
 <div class="c">
-  <div class="hd"><h2 style="margin:0">Monitoring History</h2>
-    <a class="lk" href="{{ url_for('history') }}?device={{ dev.id }}&from=&to=">Lihat semua</a></div>
+  <div class="hd">
+    <h2 style="margin:0">Monitoring History</h2>
+    <a class="lk" href="{{ url_for('history') }}?device={{ dev.id }}&from=&to=">Lihat semua</a>
+  </div>
   {{ check_table(checks, False) }}
 </div>
 <div class="c">
-  <div class="hd"><h2 style="margin:0">Incident History</h2>
-    <a class="lk" href="{{ url_for('incidents') }}?device={{ dev.id }}&from=&to=">Lihat semua</a></div>
+  <div class="hd">
+    <h2 style="margin:0">Incident History</h2>
+    <a class="lk" href="{{ url_for('incidents') }}?device={{ dev.id }}&from=&to=">Lihat semua</a>
+  </div>
   {{ incident_table(incidents, False) }}
 </div>
 
 <script>
-(function () {
-  const id = {{ dev.id }};
+  (function () {
+    const id = {{dev.id 
+}};
   const $ = i => document.getElementById(i);
   let range = '24h';
   const W = 640, H = 170, L = 46, R = 10, T = 12, B = 26, PW = W - L - R, PH = H - T - B;
@@ -135,6 +203,6 @@
   }));
   load();
   setInterval(load, 60000);
-})();
+}) ();
 </script>
 {% endblock %}
