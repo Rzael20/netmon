@@ -45,7 +45,7 @@ CREATE TABLE `audit_logs` (
   KEY `idx_al_time` (`created_at`),
   KEY `idx_al_user_time` (`user_id`,`created_at`),
   KEY `idx_al_action` (`action`,`created_at`)
-) ENGINE=InnoDB AUTO_INCREMENT=206 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=225 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
@@ -58,6 +58,7 @@ DROP TABLE IF EXISTS `check_results`;
 CREATE TABLE `check_results` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   `device_id` int unsigned NOT NULL,
+  `interface_id` int unsigned DEFAULT NULL,
   `checked_at` datetime(3) NOT NULL,
   `check_kind` enum('regular','retry','manual') NOT NULL DEFAULT 'regular',
   `method` enum('icmp','tcp','arp') NOT NULL,
@@ -67,12 +68,14 @@ CREATE TABLE `check_results` (
   `latency_max_ms` decimal(8,2) DEFAULT NULL,
   `packet_loss_pct` tinyint unsigned NOT NULL,
   `status_after` enum('up','down','unknown') NOT NULL,
+  `relevant` tinyint(1) NOT NULL DEFAULT '1',
   PRIMARY KEY (`id`),
   KEY `idx_cr_device_time` (`device_id`,`checked_at`),
   KEY `idx_cr_time` (`checked_at`),
+  KEY `idx_cr_interface` (`interface_id`),
   CONSTRAINT `fk_cr_device` FOREIGN KEY (`device_id`) REFERENCES `devices` (`id`) ON DELETE CASCADE,
   CONSTRAINT `chk_cr_loss` CHECK ((`packet_loss_pct` between 0 and 100))
-) ENGINE=InnoDB AUTO_INCREMENT=25062 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=30278 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
@@ -95,6 +98,46 @@ CREATE TABLE `daily_summaries` (
   PRIMARY KEY (`device_id`,`summary_date`),
   CONSTRAINT `fk_ds_device` FOREIGN KEY (`device_id`) REFERENCES `devices` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
+-- Table structure for table `device_interfaces`
+--
+
+DROP TABLE IF EXISTS `device_interfaces`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `device_interfaces` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `device_id` int unsigned NOT NULL,
+  `label` enum('ethernet','wifi','other') DEFAULT NULL,
+  `is_primary` tinyint(1) NOT NULL DEFAULT '0',
+  `ip_address` varchar(45) NOT NULL,
+  `mac_address` char(17) DEFAULT NULL,
+  `mac_source` enum('manual','auto') DEFAULT NULL,
+  `mac_observed` char(17) DEFAULT NULL,
+  `check_method` enum('auto','icmp','tcp','arp') NOT NULL DEFAULT 'auto',
+  `tcp_port` smallint unsigned DEFAULT NULL,
+  `status` enum('up','down','unknown') NOT NULL DEFAULT 'unknown',
+  `consecutive_failures` tinyint unsigned NOT NULL DEFAULT '0',
+  `fail_since` datetime(3) DEFAULT NULL,
+  `last_check_at` datetime(3) DEFAULT NULL,
+  `last_connect_at` datetime(3) DEFAULT NULL,
+  `last_method` enum('icmp','tcp','arp') DEFAULT NULL,
+  `last_latency_ms` decimal(8,2) DEFAULT NULL,
+  `last_packet_loss` tinyint unsigned DEFAULT NULL,
+  `next_check_at` datetime(3) DEFAULT NULL,
+  `identity_checked_at` datetime(3) DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_if_ip` (`ip_address`),
+  KEY `idx_if_device` (`device_id`),
+  KEY `idx_if_due` (`next_check_at`),
+  KEY `idx_if_mac` (`mac_address`),
+  CONSTRAINT `fk_if_device` FOREIGN KEY (`device_id`) REFERENCES `devices` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `chk_if_tcp` CHECK (((`check_method` <> _utf8mb4'tcp') or (`tcp_port` is not null)))
+) ENGINE=InnoDB AUTO_INCREMENT=21 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
@@ -184,7 +227,7 @@ CREATE TABLE `incidents` (
   KEY `idx_inc_open` (`recovered_at`),
   KEY `idx_inc_time` (`first_failure_at`),
   CONSTRAINT `fk_inc_device` FOREIGN KEY (`device_id`) REFERENCES `devices` (`id`) ON DELETE SET NULL
-) ENGINE=InnoDB AUTO_INCREMENT=96 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=117 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
@@ -217,6 +260,7 @@ CREATE TABLE `speedtest_results` (
   `device_name` varchar(100) DEFAULT NULL,
   `client_ip` varchar(45) NOT NULL,
   `client_hostname` varchar(255) DEFAULT NULL,
+  `client_label` enum('ethernet','wifi','other') DEFAULT NULL,
   `user_id` int unsigned DEFAULT NULL,
   `username` varchar(50) DEFAULT NULL,
   `ping_ms` decimal(8,2) DEFAULT NULL,
@@ -230,7 +274,7 @@ CREATE TABLE `speedtest_results` (
   KEY `idx_st_time` (`created_at`),
   KEY `idx_st_device_time` (`device_id`,`created_at`),
   CONSTRAINT `fk_st_device` FOREIGN KEY (`device_id`) REFERENCES `devices` (`id`) ON DELETE SET NULL
-) ENGINE=InnoDB AUTO_INCREMENT=8 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=10 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
@@ -261,7 +305,7 @@ CREATE TABLE `topology_links` (
   CONSTRAINT `fk_topology_source_device` FOREIGN KEY (`source_device_id`) REFERENCES `devices` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_topology_target_device` FOREIGN KEY (`target_device_id`) REFERENCES `devices` (`id`) ON DELETE CASCADE,
   CONSTRAINT `chk_topology_different_devices` CHECK ((`source_device_id` <> `target_device_id`))
-) ENGINE=InnoDB AUTO_INCREMENT=3 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=4 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
@@ -314,4 +358,4 @@ CREATE TABLE `users` (
 /*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
 /*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;
 
--- Dump completed on 2026-11-30 14:49:00
+-- Dump completed on 2026-12-03 11:07:42

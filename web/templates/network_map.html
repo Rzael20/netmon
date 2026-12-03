@@ -5,15 +5,7 @@
 
 {% block content %}
 <div class="hd">
-  <div>
-    <div class="m">Visualisasi perangkat dan koneksi jaringan kantor</div>
-  </div>
-  <div class="bar">
-    <button class="btn2" id="nm-refresh" type="button">Refresh</button>
-    {% if user.role in ('admin', 'operator') %}
-    <button class="btn" id="nm-add-link" type="button">+ Tambah Koneksi</button>
-    {% endif %}
-  </div>
+  <div class="m">Visualisasi perangkat dan koneksi jaringan kantor</div>
 </div>
 
 <div class="cards">
@@ -56,60 +48,63 @@
 </div>
 
 {% if user.role in ('admin', 'operator') %}
-<div class="c" id="nm-link-panel" hidden>
-  <div class="hd">
-    <h2 id="nm-form-title">Tambah Koneksi Manual</h2>
-    <button class="lk" id="nm-cancel" type="button">Tutup</button>
+<div id="nm-link-panel" class="nm-modal" hidden>
+  <div class="nm-modal-backdrop" data-close-link-modal></div>
+  <div class="nm-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="nm-form-title">
+    <div class="hd">
+      <h2 id="nm-form-title">Tambah Koneksi</h2>
+      <button class="lk" id="nm-cancel" type="button">Tutup</button>
+    </div>
+    <form id="nm-link-form">
+      <input type="hidden" id="nm-link-id">
+      <div class="fg">
+        <div>
+          <label for="nm-source">Perangkat A</label>
+          <select class="in" id="nm-source" required></select>
+        </div>
+        <div>
+          <label for="nm-target">Perangkat B</label>
+          <select class="in" id="nm-target" required></select>
+        </div>
+        <div>
+          <label for="nm-type">Jenis Koneksi</label>
+          <select class="in" id="nm-type">
+            <option value="auto">Otomatis (dari label alamat perangkat)</option>
+            <option value="fiber">Fiber Optic</option>
+            <option value="trunk">Trunk</option>
+            <option value="ethernet">Ethernet saja</option>
+            <option value="wireless">Wireless saja</option>
+            <option value="unknown">Unknown</option>
+          </select>
+        </div>
+        <div>
+          <label for="nm-status">Status Verifikasi</label>
+          <select class="in" id="nm-status">
+            <option value="confirmed">Confirmed</option>
+            <option value="unverified">Unverified</option>
+            <option value="stale">Stale</option>
+          </select>
+        </div>
+        <div>
+          <label for="nm-source-if">Interface A (opsional)</label>
+          <input class="in" id="nm-source-if" maxlength="100" placeholder="Contoh: Gi0/1">
+        </div>
+        <div>
+          <label for="nm-target-if">Interface B (opsional)</label>
+          <input class="in" id="nm-target-if" maxlength="100" placeholder="Contoh: Gi0/24">
+        </div>
+        <div>
+          <label for="nm-notes">Catatan</label>
+          <input class="in" id="nm-notes" maxlength="2000">
+        </div>
+      </div>
+      <div class="bar" style="margin-top:16px">
+        <button class="btn" id="nm-save" type="submit">Simpan Koneksi</button>
+        <button class="btn2" id="nm-delete" type="button" hidden>Hapus Koneksi</button>
+        <span id="nm-form-message" class="m"></span>
+      </div>
+    </form>
   </div>
-
-  <form id="nm-link-form">
-    <input type="hidden" id="nm-link-id">
-    <div class="fg">
-      <div>
-        <label for="nm-source">Perangkat Sumber</label>
-        <select class="in" id="nm-source" required></select>
-      </div>
-      <div>
-        <label for="nm-target">Perangkat Tujuan</label>
-        <select class="in" id="nm-target" required></select>
-      </div>
-      <div>
-        <label for="nm-type">Jenis Koneksi</label>
-        <select class="in" id="nm-type">
-          <option value="ethernet">Ethernet</option>
-          <option value="fiber">Fiber Optic</option>
-          <option value="wireless">Wireless</option>
-          <option value="trunk">Trunk</option>
-          <option value="unknown">Unknown</option>
-        </select>
-      </div>
-      <div>
-        <label for="nm-status">Status Verifikasi</label>
-        <select class="in" id="nm-status">
-          <option value="confirmed">Confirmed</option>
-          <option value="unverified">Unverified</option>
-          <option value="stale">Stale</option>
-        </select>
-      </div>
-      <div>
-        <label for="nm-source-if">Interface Sumber</label>
-        <input class="in" id="nm-source-if" maxlength="100" placeholder="Contoh: Gi0/1">
-      </div>
-      <div>
-        <label for="nm-target-if">Interface Tujuan</label>
-        <input class="in" id="nm-target-if" maxlength="100" placeholder="Contoh: Gi0/24">
-      </div>
-      <div>
-        <label for="nm-notes">Catatan</label>
-        <input class="in" id="nm-notes" maxlength="2000">
-      </div>
-    </div>
-    <div class="bar" style="margin-top:16px">
-      <button class="btn" id="nm-save" type="submit">Simpan Koneksi</button>
-      <button class="btn2" id="nm-delete" type="button" hidden>Hapus Koneksi</button>
-      <span id="nm-form-message" class="m"></span>
-    </div>
-  </form>
 </div>
 <div id="nm-device-modal" class="nm-modal" hidden>
   <div class="nm-modal-backdrop" data-close-device-modal></div>

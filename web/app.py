@@ -421,7 +421,9 @@ def _int_list(v, limit=1000):
 def api_devices():
     _, devs, _ = db.list_devices()
     keys = ("id", "name", "ip_address", "device_type", "status")
-    return jsonify([{k: d[k] for k in keys} for d in devs if d["status"] != "maintenance"])
+    return jsonify([{**{k: d[k] for k in keys},
+                     "ips": [i["ip_address"] for i in d["interfaces"]] or [d["ip_address"]]}
+                    for d in devs if d["status"] != "maintenance"])
 
 @app.route("/api/check-now", methods=["POST"])
 @login_required("admin", "operator")
@@ -621,39 +623,48 @@ def devices():
                            summary=summary, q=q, st=st, tp=tp, types=TYPES,
                            count=count, page=page, pages=pages)
 
+def _blank_iface():
+    return {"id": "", "label": "ethernet", "ip_address": "", "mac_address": "",
+            "check_method": "auto", "tcp_port": ""}
+
 @app.route("/devices/new", methods=["GET", "POST"])
 @login_required("admin", "operator")
 def device_new():
-    form, errors = {"check_method": "auto", "is_active": "1"}, {}
+    form, errors, iface_rows = {"check_method": "auto", "is_active": "1"}, {}, [_blank_iface()]
     if request.method == "POST":
         form = request.form
+        iface_rows = _interface_rows(request.form, legacy=False) or iface_rows
         data, errors = parse_device(request.form, g.user["role"] == "admin")
         if not errors:
             try:
                 did = db.create_device(data)
-            except db.DuplicateIP:
-                errors["ip_address"] = "IP address sudah terdaftar."
+            except db.DuplicateIP as e:
+                errors["interfaces"] = f"IP {e.args[0] if e.args else ''} sudah terdaftar di perangkat lain."
             else:
                 audit("device.create", "success", g.user, object_type="device",
                       object_id=str(did), details=data)
                 flash(f"Perangkat {data['name']} ditambahkan.", "success")
                 return redirect(url_for("devices"))
-    return render_template("device_form.html", user=g.user, active="devices",
-                           form=form, errors=errors, types=TYPES, mode="new")
+    return render_template("device_form.html", user=g.user, active="devices", form=form, errors=errors,
+                           types=TYPES, mode="new", iface_rows=iface_rows, labels=LABELS, max_ifaces=MAX_IFACES)
 
 @app.route("/devices/<int:did>/edit", methods=["GET", "POST"])
 @login_required("admin", "operator")
 def device_edit(did):
     dev = db.get_device(did) or abort(404)
     form, errors = {k: ("" if v is None else v) for k, v in dev.items()}, {}
+    iface_rows = [{"id": i["id"], "label": i["label"] or "", "ip_address": i["ip_address"],
+                   "mac_address": i["mac_address"] or "", "check_method": i["check_method"],
+                   "tcp_port": i["tcp_port"] or ""} for i in db.get_interfaces(did)]
     if request.method == "POST":
         form = request.form
+        iface_rows = _interface_rows(request.form, legacy=False) or iface_rows
         data, errors = parse_device(request.form, g.user["role"] == "admin", existing=dev)
         if not errors:
             try:
                 changes = db.update_device(did, data)
-            except db.DuplicateIP:
-                errors["ip_address"] = "IP address sudah dipakai perangkat lain."
+            except db.DuplicateIP as e:
+                errors["interfaces"] = f"IP {e.args[0] if e.args else ''} sudah dipakai perangkat lain."
             else:
                 if changes is None:
                     abort(404)
@@ -661,8 +672,8 @@ def device_edit(did):
                       object_id=str(did), details=changes)
                 flash(f"Perangkat {data['name']} diperbarui.", "success")
                 return redirect(url_for("devices"))
-    return render_template("device_form.html", user=g.user, active="devices",
-                           form=form, errors=errors, types=TYPES, mode="edit")
+    return render_template("device_form.html", user=g.user, active="devices", form=form, errors=errors,
+                           types=TYPES, mode="edit", iface_rows=iface_rows, labels=LABELS, max_ifaces=MAX_IFACES)
 
 @app.route("/devices/<int:did>/delete", methods=["POST"])
 @login_required("admin")
@@ -691,6 +702,15 @@ def devices_identify_all():
     audit("device.identify", "success", g.user, object_type="device", details={"count": n})
     flash(f"Deteksi hostname dan MAC dijadwalkan ulang untuk semua perangkat aktif.", "success")
     return redirect(url_for("devices"))
+
+def _err_text(errs):
+    parts = []
+    for v in errs.values():
+        if isinstance(v, list):
+            parts += [x for x in v if x]
+        elif v:
+            parts.append(str(v))
+    return "; ".join(parts)
 
 # ---------- impor CSV ----------
 def run_import(text):
@@ -731,9 +751,9 @@ def run_import(text):
                 ok += 1
                 out.append((n, shown_ip, "Berhasil"))
                 continue
-            except db.DuplicateIP:
-                errs["ip_address"] = "IP sudah terdaftar"
-        out.append((n, shown_ip, "Ditolak: " + "; ".join(errs.values())))
+            except db.DuplicateIP as e:
+                errs["interfaces"] = f"IP {e.args[0] if e.args else ''} sudah terdaftar"
+        out.append((n, shown_ip, "Ditolak: " + _err_text(errs)))
     audit("device.import", "success", g.user, object_type="device",
           details={"ok": ok, "rejected": len(out) - ok})
     return {"rows": out, "ok": ok, "failed": len(out) - ok}

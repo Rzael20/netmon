@@ -21,13 +21,13 @@
   function renderList() {
     const q = $('mc-q').value.toLowerCase(), box = $('mc-list');
     box.replaceChildren();
-    shown = devices.filter(d => !q || (d.name + ' ' + d.ip_address + ' ' + d.device_type).toLowerCase().includes(q));
+    shown = devices.filter(d => !q || (d.name + ' ' + (d.ips || [d.ip_address]).join(' ') + ' ' + d.device_type).toLowerCase().includes(q));
     shown.forEach(d => {
       const l = el('label', null, 'mc-row'), cb = el('input');
       cb.type = 'checkbox';
       cb.checked = selected.has(d.id);
       cb.addEventListener('change', () => { cb.checked ? selected.add(d.id) : selected.delete(d.id); buttons(); });
-      l.append(cb, el('span', d.name, 'mc-n'), el('span', d.ip_address, 'm'), el('span', d.device_type, 'm'), badge(d.status));
+      l.append(cb, el('span', d.name, 'mc-n'), el('span', (d.ips || [d.ip_address]).join(' · '), 'm'), el('span', d.device_type, 'm'), badge(d.status));
       box.appendChild(l);
     });
     if (!shown.length) box.appendChild(el('div', 'Tidak ada perangkat aktif yang cocok.', 'm'));
@@ -103,19 +103,31 @@
         const body = $('mc-res');
         body.replaceChildren();
         d.devices.forEach(x => {
-          const tr = el('tr');
-          const cell = c => { const td = el('td'); if (c instanceof Node) td.appendChild(c); else td.textContent = c; tr.appendChild(td); };
-          let res;
-          if (skip.has(x.id)) res = skip.get(x.id) + ' (hasil terakhir)';
-          else if (!x.done) { res = 'Checking…'; pending++; }
-          else if (x.packet_loss === 100) {
-            bad++;
-            res = x.status === 'down' ? 'No response' : 'No response (' + x.failures + '/' + d.threshold + ')';
-          } else { okc++; res = 'Responded'; }
-          cell(x.name); cell(x.ip_address); cell(res); cell(badge(x.status));
-          cell(x.latency_ms == null ? '–' : x.latency_ms.toFixed(1) + ' ms');
-          cell(x.packet_loss == null ? '–' : x.packet_loss + '%');
-          body.appendChild(tr);
+          const skipped = skip.has(x.id);
+          if (!skipped) {
+            if (!x.done) pending++;
+            else if (x.packet_loss === 100) bad++;
+            else okc++;
+          }
+          const rows = (x.interfaces && x.interfaces.length) ? x.interfaces
+            : [{ ip_address: x.ip_address, status: x.status, latency_ms: x.latency_ms,
+                 packet_loss: x.packet_loss, failures: x.failures, done: x.done }];
+          rows.forEach((r, n) => {
+            let res;
+            if (skipped) res = skip.get(x.id) + ' (hasil terakhir)';
+            else if (!r.done) res = 'Checking…';
+            else if (r.packet_loss === 100) {
+              res = r.status === 'down' ? 'No response' : 'No response (' + r.failures + '/' + d.threshold + ')';
+            } else res = 'Responded';
+            const tr = el('tr');
+            const cell = c => { const td = el('td'); if (c instanceof Node) td.appendChild(c); else td.textContent = c; tr.appendChild(td); };
+            cell(n === 0 ? x.name : '');
+            cell(r.ip_address + (r.label_text ? ' (' + r.label_text + ')' : ''));
+            cell(res); cell(badge(r.status));
+            cell(r.latency_ms == null ? '–' : r.latency_ms.toFixed(1) + ' ms');
+            cell(r.packet_loss == null ? '–' : r.packet_loss + '%');
+            body.appendChild(tr);
+          });
         });
         if (!pending) { finish('Selesai dalam ' + secs + ' detik: ' + okc + ' merespons, ' + bad + ' tidak merespons.'); return; }
         if (Date.now() - t0 > MAX_WAIT_MS) {

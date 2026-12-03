@@ -431,6 +431,22 @@ def check_status(ids, since):
             "packet_loss": r["last_packet_loss"], "failures": r["consecutive_failures"],
             "done": bool(r["done"]), "last_check_at": wib_short(r["last_check_at"]),
         } for r in cur.fetchall()]
+        cur.execute(
+            f"""SELECT device_id, label, ip_address, status, last_latency_ms, last_packet_loss,
+                       consecutive_failures,
+                       (last_check_at IS NOT NULL AND last_check_at >= %s) AS done
+                FROM device_interfaces WHERE device_id IN ({marks})
+                ORDER BY device_id, is_primary DESC, id""", [since] + ids)
+        by_dev = {}
+        for i in cur.fetchall():
+            by_dev.setdefault(i["device_id"], []).append({
+                "label_text": LABELS.get(i["label"]), "ip_address": i["ip_address"],
+                "status": i["status"], "packet_loss": i["last_packet_loss"],
+                "latency_ms": float(i["last_latency_ms"]) if i["last_latency_ms"] is not None else None,
+                "failures": i["consecutive_failures"], "done": bool(i["done"]),
+            })
+        for d in devs:
+            d["interfaces"] = by_dev.get(d["id"], [])
     return {"threshold": threshold, "devices": devs}
 
 # ---------- manajemen pengguna ----------
@@ -788,28 +804,33 @@ def get_topology():
                 "position_x": float(r["position_x"]) if r["position_x"] is not None else None,
                 "position_y": float(r["position_y"]) if r["position_y"] is not None else None,
             })
+        
+        lab = {did: {x["label"] for x in rows if x["label"] in ("ethernet", "wifi")}
+            for did, rows in ifs.items()}
+        
+        def link_types(link_type, a, b):
+            if link_type != "auto":
+                return [link_type]
+            sa, sb = lab.get(a, set()), lab.get(b, set())
+            if sa and sb:
+                return sorted(sa & sb) or ["unknown"]
+            return sorted(sa or sb) or ["unknown"]
+        
+        ifstat = {}
+        for did, rows in ifs.items():
+            for lb in ("ethernet", "wifi"):
+                sts = [x["status"] for x in rows if x["label"] == lb]
+                if sts:
+                    ifstat[(did, lb)] = "up" if "up" in sts else ("down" if "down" in sts else "unknown")
+        dev_status = {r["id"]: r["status"] for r in device_rows}
 
-            nodes.append({
-                "id": r["id"],
-                "name": r["name"],
-                "hostname": r["hostname"],
-                "ip_address": r["ip_address"],
-                "device_type": r["device_type"],
-                "location": r["location"],
-                "mac_address": r["mac_address"],
-                "interfaces": [{"label": LABELS.get(i["label"]), "ip_address": i["ip_address"],
-                              "mac_address": i["mac_address"], "status": i["status"]}
-                            for i in ifs.get(r["id"], [])],
-                "display_ip": next((i["ip_address"] for i in sorted(
-                    [x for x in ifs.get(r["id"], []) if x["status"] == "up" and x["last_connect_at"]],
-                    key=lambda x: x["last_connect_at"], reverse=True)), r["ip_address"]),
-                "status": r["status"],
-                "is_active": bool(r["is_active"]),
-                "last_check_at": wib(r["last_check_at"]),
-                "position_x": float(r["position_x"]) if r["position_x"] is not None else None,
-                "position_y": float(r["position_y"]) if r["position_y"] is not None else None,
-            })
-
+        def edge_status(t, a, b):
+            sa = ifstat.get((a, t)) or dev_status.get(a, "unknown")
+            sb = ifstat.get((b, t)) or dev_status.get(b, "unknown")
+            if "down" in (sa, sb):
+                return "down"
+            return "up" if sa == sb == "up" else "unknown"
+            
         cur.execute(
             """SELECT id, source_device_id, target_device_id,
                       link_type, link_origin, discovery_method,
@@ -823,6 +844,9 @@ def get_topology():
             "source_device_id": r["source_device_id"],
             "target_device_id": r["target_device_id"],
             "link_type": r["link_type"],
+            "link_types": link_types(r["link_type"], r["source_device_id"], r["target_device_id"]),
+            "link_status": {t: edge_status(t, r["source_device_id"], r["target_device_id"])
+                            for t in link_types(r["link_type"], r["source_device_id"], r["target_device_id"])},
             "link_origin": r["link_origin"],
             "discovery_method": r["discovery_method"],
             "source_interface": r["source_interface"],

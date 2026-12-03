@@ -182,7 +182,9 @@
 
     addDetailItem(grid, "Perangkat Sumber", source?.name || source?.ip_address);
     addDetailItem(grid, "Perangkat Tujuan", target?.name || target?.ip_address);
-    addDetailItem(grid, "Jenis Koneksi", link.link_type);
+    addDetailItem(grid, "Jenis Koneksi", link.link_type === "auto"
+      ? "Otomatis (" + (link.link_types || []).join(" + ") + ")"
+      : link.link_type);
     addDetailItem(grid, "Asal Koneksi", link.link_origin);
     addDetailItem(grid, "Metode Penemuan", link.discovery_method);
     addDetailItem(grid, "Interface Sumber", link.source_interface);
@@ -271,8 +273,8 @@
 
       const device = result.device;
 
+      $("nm-device-id").value = device.id;
       $("nm-device-name").value = device.name || "";
-      $("nm-device-ip").value = device.ip_address || "";
       $("nm-device-hostname").value = device.hostname || "";
       $("nm-device-type").value = device.device_type || "Other";
       $("nm-device-location").value = device.location || "";
@@ -416,7 +418,9 @@
     target.replaceChildren();
 
     for (const device of nodes) {
-      const label = `${device.name || device.hostname || "Perangkat"} (${device.ip_address || device.id})`;
+      const ips = (device.interfaces || []).map(i => i.ip_address).join(" · ")
+        || device.ip_address || device.id;
+      const label = `${device.name || device.hostname || "Perangkat"} (${ips})`;
 
       for (const select of [source, target]) {
         const option = document.createElement("option");
@@ -473,6 +477,7 @@
           interfaces: device.interfaces || [],
           icon,
           name: deviceName,
+          label: `${deviceName}\n${device.display_ip || device.ip_address || ""}`,
           hostname: device.hostname,
           ip_address: device.ip_address,
           mac_address: device.mac_address,
@@ -489,8 +494,6 @@
 
     // ===== KONEKSI (group: "edges") =====
     links.forEach(link => {
-      const linkType = normalizeLinkType(link.link_type);
-
       const sourceStatus = statusById.get(String(link.source_device_id)) || "unknown";
       const targetStatus = statusById.get(String(link.target_device_id)) || "unknown";
 
@@ -501,24 +504,29 @@
         connectionStatus = "up";
       }
 
-      elements.push({
-        group: "edges",
-        data: {
-          id: `link-${link.id}`,
-          linkId: link.id,
-          source: String(link.source_device_id),
-          target: String(link.target_device_id),
-          link_type: link.link_type,
-          link_origin: link.link_origin,
-          discovery_method: link.discovery_method,
-          source_device_id: link.source_device_id,
-          target_device_id: link.target_device_id,
-          source_interface: link.source_interface,
-          target_interface: link.target_interface,
-          verification_status: link.verification_status,
-          notes: link.notes
-        },
-        classes: `${linkType} ${connectionStatus}`
+      const types = Array.isArray(link.link_types) && link.link_types.length
+        ? link.link_types : [link.link_type];
+
+      types.forEach(t => {
+        elements.push({
+          group: "edges",
+          data: {
+            id: `link-${link.id}-${t}`,
+            linkId: link.id,
+            source: String(link.source_device_id),
+            target: String(link.target_device_id),
+            link_type: t,
+            link_origin: link.link_origin,
+            discovery_method: link.discovery_method,
+            source_device_id: link.source_device_id,
+            target_device_id: link.target_device_id,
+            source_interface: link.source_interface,
+            target_interface: link.target_interface,
+            verification_status: link.verification_status,
+            notes: link.notes
+          },
+          classes: `${normalizeLinkType(t)} ${(link.link_status || {})[t] || connectionStatus}`
+        });
       });
     });
 
@@ -758,14 +766,8 @@
     setFormMessage("");
 
     $("nm-link-id").value = link ? link.id : "";
-    $("nm-form-title").textContent = link
-      ? "Edit Koneksi Manual"
-      : "Tambah Koneksi Manual";
-
-    $("nm-save").textContent = link
-      ? "Simpan Perubahan"
-      : "Simpan Koneksi";
-
+    $("nm-form-title").textContent = link ? "Edit Koneksi" : "Tambah Koneksi";
+    $("nm-save").textContent = link ? "Simpan Perubahan" : "Simpan Koneksi";
     $("nm-delete").hidden = !link;
 
     if (link) {
@@ -776,10 +778,11 @@
       $("nm-source-if").value = link.source_interface || "";
       $("nm-target-if").value = link.target_interface || "";
       $("nm-notes").value = link.notes || "";
+    } else if ($("nm-target").options.length > 1) {
+      $("nm-target").selectedIndex = 1;
     }
 
     panel.hidden = false;
-    panel.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   async function saveLink(event) {
@@ -888,14 +891,15 @@
       const nodes = Array.isArray(data.nodes) ? data.nodes : [];
       const links = Array.isArray(data.links) ? data.links : [];
 
+      const linkSig = l => `${l.id}:${(l.link_types || [l.link_type]).join(",")}`;
       const oldNodeIds = new Set(state.nodes.map(n => String(n.id)));
-      const oldLinkIds = new Set(state.links.map(l => String(l.id)));
+      const oldLinkSigs = new Set(state.links.map(linkSig));
 
       const sameStructure =
         nodes.length === oldNodeIds.size &&
-        links.length === oldLinkIds.size &&
+        links.length === oldLinkSigs.size &&
         nodes.every(n => oldNodeIds.has(String(n.id))) &&
-        links.every(l => oldLinkIds.has(String(l.id)));
+        links.every(l => oldLinkSigs.has(linkSig(l)));
 
       // Ada perangkat/koneksi ditambah atau dihapus: gambar ulang,
       // tetapi pertahankan zoom dan posisi tampilan.
@@ -932,15 +936,16 @@
         });
 
         links.forEach(link => {
-          const edge = state.cy.getElementById(`link-${link.id}`);
-          if (edge.empty()) return;
-
           const connectionStatus = connectionStatusOf(
             statusById.get(String(link.source_device_id)) || "unknown",
             statusById.get(String(link.target_device_id)) || "unknown"
           );
 
-          edge.removeClass("up down unknown").addClass(connectionStatus);
+          (link.link_types || [link.link_type]).forEach(t => {
+            const edge = state.cy.getElementById(`link-${link.id}-${t}`);
+            if (edge.empty()) return;
+            edge.removeClass("up down unknown").addClass((link.link_status || {})[t] || connectionStatus);
+          });
         });
       });
 
@@ -961,7 +966,9 @@
     collapse: '<svg viewBox="0 0 24 24"><path d="M6 11l6-6 6 6M6 19l6-6 6 6"/></svg>',
     addDevice: '<svg viewBox="0 0 24 24"><rect x="2" y="6" width="13" height="9" rx="1.5"/><path d="M6 19h5M8.5 15v4M19 3v6M16 6h6"/></svg>',
     remove: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3"/></svg>',
-    fit: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>'
+    fit: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+    link: '<svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/></svg>',
+    refresh: '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 10-2.3 5.7M20 4v7h-7"/></svg>'
   };
 
   function selectedTarget() {
@@ -1090,6 +1097,14 @@
     stage.insertAdjacentElement("afterend", legend);
   }
 
+  function startAddLink() {
+    if (state.nodes.length < 2) {
+      setMessage("Minimal harus ada dua perangkat untuk membuat koneksi.");
+      return;
+    }
+    openLinkForm();
+  }
+
   function buildToolbar() {
     // Bungkus area peta supaya toolbar bisa diletakkan di atasnya
     const stage = document.createElement("div");
@@ -1119,6 +1134,7 @@
         makeSeparator(),
         makeToolButton("nm-tool-add", "Tambah perangkat", TOOL_ICONS.addDevice,
           () => { window.location.href = "/devices/new"; }),
+        makeToolButton("nm-tool-link", "Tambah koneksi", TOOL_ICONS.link, startAddLink),
         makeToolButton("nm-tool-delete", "Hapus: pilih perangkat atau koneksi dulu",
           TOOL_ICONS.remove, deleteSelected, "nmx-tool-danger")
       );
@@ -1126,6 +1142,7 @@
 
     tools.append(
       makeSeparator(),
+      makeToolButton("nm-tool-refresh", "Refresh", TOOL_ICONS.refresh, loadTopology),
       makeToolButton("nm-tool-fit", "Fit View", TOOL_ICONS.fit,
         () => { if (state.cy) state.cy.fit(undefined, 45); })
     );
@@ -1151,23 +1168,16 @@
 
   buildToolbar();
 
-  $("nm-refresh")?.addEventListener("click", loadTopology);
-
   $("nm-fit")?.addEventListener("click", () => {
     if (state.cy) state.cy.fit(undefined, 45);
-  });
-
-  $("nm-add-link")?.addEventListener("click", () => {
-    if (state.nodes.length < 2) {
-      setMessage("Minimal harus ada dua perangkat untuk membuat koneksi.");
-      return;
-    }
-    openLinkForm();
   });
 
   $("nm-cancel")?.addEventListener("click", () => {
     $("nm-link-panel").hidden = true;
   });
+
+  $("nm-link-panel")?.querySelector("[data-close-link-modal]")
+    ?.addEventListener("click", () => { $("nm-link-panel").hidden = true; });
 
   $("nm-link-form")?.addEventListener("submit", saveLink);
   $("nm-delete")?.addEventListener("click", deleteLink);
@@ -1185,6 +1195,7 @@
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") {
       closeDeviceModal();
+      const lp = $("nm-link-panel"); if (lp) lp.hidden = true;
     }
   });
 
@@ -1197,4 +1208,3 @@
     if (!document.hidden) refreshStatus();
   });
 })();
-

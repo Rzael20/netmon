@@ -268,7 +268,8 @@
                     <td>{{ r.time }}</td>
                     <td>{% if r.device_id %}<a href="{{ url_for('device_detail', did=r.device_id) }}">{{ r.label
                             }}</a>{% elif r.label %}{{ r.label }} <span class="m">(tidak terdaftar)</span>{% else
-                        %}<span class="m">Tidak diketahui</span>{% endif %}</td>
+                        %}<span class="m">Tidak diketahui</span>{% endif %}{% if r.conn %} <span class="m">{{ r.conn
+                            }}</span>{% endif %}</td>
                     <td>{{ r.ip }}</td>
                     <td>{{ r.username or '–' }}</td>
                     <td>{{ '%.1f ms'|format(r.ping) if r.ping is not none else '–' }}</td>
@@ -334,7 +335,7 @@
             box.replaceChildren();
             const b = document.createElement('b');
             b.textContent = w.hostname || w.name || 'Hostname tidak terdeteksi';
-            box.append('Perangkat: ', b, ' · ' + w.ip);
+            box.append('Perangkat: ', b, ' · ' + (w.label ? w.label + ' · ' : '') + w.ip);
             const note = document.createElement('div');
             note.className = 'm';
             note.textContent = w.registered
