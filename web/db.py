@@ -15,8 +15,26 @@ WIB = ZoneInfo("Asia/Jakarta")
 class DuplicateIP(Exception):
     """args[0] berisi IP yang bentrok (kalau terbaca dari pesan MySQL)."""
 
+class DuplicateLocation(Exception):
+    pass
+
+class LocationProtected(Exception):
+    pass
+
+class LocationInUse(Exception):
+    """args[0] = jumlah perangkat yang memakai lokasi ini."""
+
+class DuplicateDepartment(Exception):
+    pass
+
+class DepartmentProtected(Exception):
+    pass
+
+class DepartmentInUse(Exception):
+    """args[0] = jumlah perangkat yang memakai departemen ini."""
+
 LABELS = {"ethernet": "Ethernet", "wifi": "Wi-Fi", "other": "Lainnya"}
-DEVICE_FIELDS = ["name", "hostname", "hostname_source", "device_type", "location", "description",
+DEVICE_FIELDS = ["name", "hostname", "hostname_source", "device_type", "location", "department", "description",
                  "interval_seconds", "is_active"]
 
 def utcnow():
@@ -30,6 +48,12 @@ def wib(dt):
 
 def wib_short(dt):
     return _w(dt).strftime("%d-%m %H:%M") if dt else None
+
+def iso(dt):
+    """datetime naive UTC -> '2026-12-05T03:10:00.123Z' (untuk API v1)."""
+    if not dt:
+        return None
+    return dt.replace(tzinfo=timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 @contextmanager
 def connection():
@@ -105,7 +129,8 @@ def _overview(cur):
            FROM engine_heartbeat WHERE id = 1""")
     hb = cur.fetchone()
     engine_stale = hb is None or hb["age"] > hb_stale
-    engine = {"stale": engine_stale, "last_beat_at": wib(hb["last_beat_at"]) if hb else None}
+    engine = {"stale": engine_stale, "last_beat_at": wib(hb["last_beat_at"]) if hb else None,
+              "last_beat_dt": hb["last_beat_at"] if hb else None}
 
     cur.execute(
         """SELECT d.*,
@@ -127,6 +152,7 @@ def _overview(cur):
         devices.append({
             "id": r["id"], "name": r["name"], "ip_address": r["ip_address"],
             "device_type": r["device_type"], "location": r["location"] or "",
+            "department": r["department"] or "",
             "description": r["description"] or "", "mac_address": r["mac_address"],
             "mac_source": r["mac_source"], "mac_observed": r["mac_observed"],
             "mac_mismatch": bool(r["mac_address"] and r["mac_observed"]
@@ -135,6 +161,7 @@ def _overview(cur):
             "check_method": r["check_method"], "last_method": r["last_method"],
             "tcp_port": r["tcp_port"], "is_active": r["is_active"],
             "effective_interval": r["interval_seconds"] or default_iv,
+            "interval_seconds": r["interval_seconds"],
             "status": eff,
             "latency_ms": float(r["last_latency_ms"]) if r["last_latency_ms"] is not None else None,
             "packet_loss": r["last_packet_loss"],
@@ -142,6 +169,7 @@ def _overview(cur):
             "last_connect_at": wib_short(r["last_connect_at"]),
             "last_check_full": wib(r["last_check_at"]),
             "last_connect_full": wib(r["last_connect_at"]),
+            "last_check_dt": r["last_check_at"], "last_connect_dt": r["last_connect_at"],
         })
     cur.execute("SELECT * FROM device_interfaces ORDER BY device_id, is_primary DESC, id")
     by_dev = {}
@@ -162,6 +190,7 @@ def _overview(cur):
             "latency_ms": float(i["last_latency_ms"]) if i["last_latency_ms"] is not None else None,
             "last_check_at": wib_short(i["last_check_at"]),
             "active": act is not None and i["id"] == act["id"],
+            "last_check_dt": i["last_check_at"],
         } for i in raw]
         d["active_via"] = None
         if act is not None and d["status"] == "up":
@@ -229,9 +258,28 @@ def dashboard_data():
         "attention": [d for d in devices if d["status"] in ("down", "unknown")],
         "activity": activity, "incidents": incidents,
     }
+    
+def dashboard_v1():
+    """Data dashboard untuk API v1. Waktu tetap datetime; diformat di api_v1."""
+    with connection() as conn, conn.cursor() as cur:
+        engine, devices, summary = _overview(cur)
+        cur.execute(
+            """SELECT d.id AS device_id, d.name, r.checked_at, r.success, r.relevant,
+                      r.latency_avg_ms, r.packet_loss_pct
+               FROM check_results r JOIN devices d ON d.id = r.device_id
+               ORDER BY r.checked_at DESC, r.id DESC LIMIT 8""")
+        activity = cur.fetchall()
+        cur.execute(
+            """SELECT id, device_id, device_name, device_ip, first_failure_at,
+                      down_confirmed_at, recovered_at, duration_seconds
+               FROM incidents ORDER BY first_failure_at DESC LIMIT 8""")
+        incidents = cur.fetchall()
+    return {"engine": engine, "summary": summary,
+            "attention": [x for x in devices if x["status"] in ("down", "unknown")],
+            "activity": activity, "incidents": incidents}
 
 # ---------- CRUD perangkat ----------
-FIELDS = ["name", "hostname", "hostname_source", "ip_address", "device_type", "location", "description",
+FIELDS = ["name", "hostname", "hostname_source", "ip_address", "device_type", "location", "department", "description",
           "mac_address", "mac_source", "check_method", "tcp_port", "interval_seconds", "is_active"]
 
 def get_device(did):
@@ -376,6 +424,85 @@ def delete_device(did):
             return None
         _close_open_incident(cur, did, "Perangkat dihapus")
         cur.execute("DELETE FROM devices WHERE id = %s", (did,))
+        return row
+
+# ---------- lokasi ----------
+def list_locations():
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT l.id, l.name, l.is_builtin,
+                      (SELECT COUNT(*) FROM devices d WHERE d.location = l.name) AS used
+               FROM locations l ORDER BY l.is_builtin DESC, l.id""")
+        return cur.fetchall()
+
+def location_map():
+    """{nama huruf kecil: nama resmi}"""
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT name FROM locations")
+        return {r["name"].lower(): r["name"] for r in cur.fetchall()}
+
+def add_location(name):
+    try:
+        with connection() as conn, conn.cursor() as cur:
+            cur.execute("INSERT INTO locations (name, is_builtin) VALUES (%s, 0)", (name,))
+            return cur.lastrowid
+    except pymysql.err.IntegrityError as e:
+        if _is_dup(e):
+            raise DuplicateLocation()
+        raise
+
+def delete_location(lid):
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT name, is_builtin FROM locations WHERE id = %s FOR UPDATE", (lid,))
+        row = cur.fetchone()
+        if row is None:
+            return None
+        if row["is_builtin"]:
+            raise LocationProtected()
+        cur.execute("SELECT COUNT(*) AS n FROM devices WHERE location = %s", (row["name"],))
+        n = cur.fetchone()["n"]
+        if n:
+            raise LocationInUse(n)
+        cur.execute("DELETE FROM locations WHERE id = %s", (lid,))
+        return row
+
+# ---------- departemen ----------
+def list_departments():
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT l.id, l.name, l.is_builtin,
+                      (SELECT COUNT(*) FROM devices d WHERE d.department = l.name) AS used
+               FROM departments l ORDER BY l.is_builtin DESC, l.id""")
+        return cur.fetchall()
+
+def department_map():
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT name FROM departments")
+        return {r["name"].lower(): r["name"] for r in cur.fetchall()}
+
+def add_department(name):
+    try:
+        with connection() as conn, conn.cursor() as cur:
+            cur.execute("INSERT INTO departments (name, is_builtin) VALUES (%s, 0)", (name,))
+            return cur.lastrowid
+    except pymysql.err.IntegrityError as e:
+        if _is_dup(e):
+            raise DuplicateDepartment()
+        raise
+
+def delete_department(did):
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT name, is_builtin FROM departments WHERE id = %s FOR UPDATE", (did,))
+        row = cur.fetchone()
+        if row is None:
+            return None
+        if row["is_builtin"]:
+            raise DepartmentProtected()
+        cur.execute("SELECT COUNT(*) AS n FROM devices WHERE department = %s", (row["name"],))
+        n = cur.fetchone()["n"]
+        if n:
+            raise DepartmentInUse(n)
+        cur.execute("DELETE FROM departments WHERE id = %s", (did,))
         return row
 
 # ---------- pemeriksaan manual ----------
@@ -584,11 +711,11 @@ def list_checks(device_id=None, result="", kind="", since=None, until=None, page
     with connection() as conn, conn.cursor() as cur:
         # ringkasan hanya menghitung pemeriksaan yang relevan (bukan alamat yang sedang tidak dipakai)
         cur.execute(
-            f"""SELECT SUM(r.relevant = 1) AS n, SUM(r.success = 0 AND r.relevant = 1) AS failed,
+            f"""SELECT COUNT(*) AS n_all, SUM(r.relevant = 1) AS n, SUM(r.success = 0 AND r.relevant = 1) AS failed,
                        AVG(r.latency_avg_ms) AS lat
                 FROM check_results r{w}""", args)
         a = cur.fetchone()
-        agg = {"total": int(a["n"] or 0), "failed": int(a["failed"] or 0),
+        agg = {"all": int(a["n_all"] or 0), "total": int(a["n"] or 0), "failed": int(a["failed"] or 0),
                "lat": round(float(a["lat"]), 1) if a["lat"] is not None else None}
         cur.execute(
             f"""SELECT r.checked_at, r.check_kind, r.method, r.success, r.latency_avg_ms,
@@ -599,7 +726,8 @@ def list_checks(device_id=None, result="", kind="", since=None, until=None, page
                 ORDER BY r.checked_at DESC, r.id DESC LIMIT %s OFFSET %s""",
             args + [per_page, (page - 1) * per_page])
         rows = [{
-            "time": wib(r["checked_at"]), "device_id": r["device_id"], "name": r["name"],
+            "time": wib(r["checked_at"]), "checked_dt": r["checked_at"],
+            "device_id": r["device_id"], "name": r["name"],
             "ip": r["ip_address"], "label_text": LABELS.get(r["label"]), "relevant": bool(r["relevant"]),
             "kind": r["check_kind"], "method": r["method"], "ok": bool(r["success"]),
             "latency_ms": float(r["latency_avg_ms"]) if r["latency_avg_ms"] is not None else None,
@@ -643,6 +771,8 @@ def list_incidents(status="", device_id=None, since=None, until=None, page=1, pe
                 "confirmed": wib(r["down_confirmed_at"]), "resolved": wib(r["recovered_at"]),
                 "duration": fmt_duration(secs) + (" (berlangsung)" if is_open else ""),
                 "open": is_open, "note": r["note"],
+                "started_dt": r["first_failure_at"], "confirmed_dt": r["down_confirmed_at"],
+                "resolved_dt": r["recovered_at"], "seconds": secs,
             })
     return rows, summary, {"ongoing": ongoing, "resolved": total - ongoing}.get(status, total)
 
@@ -741,9 +871,9 @@ def app_info():
         hb = cur.fetchone()
     return {
         "db_version": version, "tables": tables, "devices": devices, "users": users,
-        "oldest": wib(oldest),
+        "oldest": wib(oldest), "oldest_dt": oldest,
         "engine": {"host": hb["hostname"], "version": hb["version"],
-                   "beat": wib(hb["last_beat_at"])} if hb else None,
+                                "beat": wib(hb["last_beat_at"]), "beat_dt": hb["last_beat_at"]} if hb else None,
     }
 
 def request_identity(ids=None):
@@ -773,6 +903,8 @@ def get_topology():
                ORDER BY d.name"""
         )
         device_rows = cur.fetchall()      # diambil dulu, sebelum query lain memakai kursor yang sama
+        _engine, _devs, _summary = _overview(cur)
+        eff = {x["id"]: x["status"] for x in _devs}   # status efektif, sama dengan dashboard dan daftar perangkat     # diambil dulu, sebelum query lain memakai kursor yang sama
 
         cur.execute(
             """SELECT device_id, label, ip_address, mac_address, status, last_connect_at
@@ -798,9 +930,10 @@ def get_topology():
                 "interfaces": [{"label": LABELS.get(x["label"]), "ip_address": x["ip_address"],
                                 "mac_address": x["mac_address"], "status": x["status"]} for x in mine],
                 "display_ip": ups[0]["ip_address"] if ups else r["ip_address"],
-                "status": r["status"],
+                "status": eff.get(r["id"], r["status"]),
                 "is_active": bool(r["is_active"]),
                 "last_check_at": wib(r["last_check_at"]),
+                "last_check_dt": r["last_check_at"],
                 "position_x": float(r["position_x"]) if r["position_x"] is not None else None,
                 "position_y": float(r["position_y"]) if r["position_y"] is not None else None,
             })
@@ -822,11 +955,14 @@ def get_topology():
                 sts = [x["status"] for x in rows if x["label"] == lb]
                 if sts:
                     ifstat[(did, lb)] = "up" if "up" in sts else ("down" if "down" in sts else "unknown")
-        dev_status = {r["id"]: r["status"] for r in device_rows}
+        dev_status = {r["id"]: eff.get(r["id"], r["status"]) for r in device_rows}
 
         def edge_status(t, a, b):
-            sa = ifstat.get((a, t)) or dev_status.get(a, "unknown")
-            sb = ifstat.get((b, t)) or dev_status.get(b, "unknown")
+            # perangkat UNKNOWN/nonaktif (mis. engine mati) tidak boleh membuat garis tampak UP
+            sa = ifstat.get((a, t)) if dev_status.get(a) in ("up", "down") else None
+            sb = ifstat.get((b, t)) if dev_status.get(b) in ("up", "down") else None
+            sa = sa or dev_status.get(a, "unknown")
+            sb = sb or dev_status.get(b, "unknown")
             if "down" in (sa, sb):
                 return "down"
             return "up" if sa == sb == "up" else "unknown"
@@ -854,6 +990,7 @@ def get_topology():
             "verification_status": r["verification_status"],
             "notes": r["notes"],
             "verified_at": wib(r["verified_at"]),
+            "verified_dt": r["verified_at"],
         } for r in cur.fetchall()]
 
     return {"nodes": nodes, "links": links}
@@ -972,6 +1109,12 @@ def delete_topology_link(link_id):
         )
         return cur.rowcount
     
+def get_topology_link(link_id):
+    """Satu koneksi (id dan asal saja), tanpa memuat seluruh topologi."""
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT id, link_origin FROM topology_links WHERE id = %s", (link_id,))
+        return cur.fetchone()
+    
 # ---------- speedtest (klien ke server ONMS) ----------
 def find_device_by_ip(ip):
     with connection() as conn, conn.cursor() as cur:
@@ -998,7 +1141,7 @@ def list_speedtests(limit=50):
     with connection() as conn, conn.cursor() as cur:
         cur.execute("SELECT * FROM speedtest_results ORDER BY id DESC LIMIT %s", (limit,))
         return [{
-            "time": wib(r["created_at"]), "device_id": r["device_id"],
+            "time": wib(r["created_at"]), "created_dt": r["created_at"], "device_id": r["device_id"],
             "device_name": r["device_name"], "hostname": r["client_hostname"],
             "label": r["client_hostname"] or r["device_name"], "conn": LABELS.get(r["client_label"]),
             "ip": r["client_ip"], "username": r["username"],
@@ -1006,10 +1149,14 @@ def list_speedtests(limit=50):
             "down": f(r["download_mbps"]), "up": f(r["upload_mbps"]), "note": r["note"],
         } for r in cur.fetchall()]
         
-# ---------- grafik availability: jendela waktu bergulir ("N menit/jam/hari terakhir") ----------
+# ---------- grafik availability: jendela waktu bergulir, resolusi adaptif ----------
 AVAIL_WINDOWS = {            # kunci -> (panjang jendela detik, jarak antar titik detik)
-    "15m": (900, 60), "30m": (1800, 60), "1h": (3600, 60),
-    "6h": (21600, 300), "1d": (86400, 900), "7d": (604800, 3600),
+    "15m": (900, 60),
+    "30m": (1800, 300),     
+    "1h": (3600, 300),       
+    "6h": (21600, 1800),     
+    "1d": (86400, 3600),    
+    "7d": (604800, 28800),    
 }
 AVAIL_MIN_COVERAGE = 0.5     # titik dengan data di bawah 50% perangkat ditandai tidak lengkap
 WIB_OFFSET = 7 * 3600
@@ -1017,50 +1164,65 @@ WIB_OFFSET = 7 * 3600
 def availability_recent(window="1d"):
     secs, step = AVAIL_WINDOWS.get(window, AVAIL_WINDOWS["1d"])
     now = int(utcnow().replace(tzinfo=timezone.utc).timestamp())
-    n_steps = secs // step
-    start = now - n_steps * step                     # titik terakhir tepat di "sekarang"
+    last_b = now // step
+    first_b = last_b - secs // step
+    start = first_b * step
     to_dt = lambda e: datetime.fromtimestamp(e, tz=timezone.utc).replace(tzinfo=None)
 
-    sql = """
-        WITH RECURSIVE k (i) AS (
-            SELECT 0 UNION ALL SELECT i + 1 FROM k WHERE i < %(n)s
-        ), tk AS (
-            SELECT DATE_ADD(CAST(%(start)s AS DATETIME), INTERVAL i * %(step)s SECOND) AS ts FROM k
-        )
-        SELECT x.ts,
-               COALESCE(SUM(x.s IN ('up', 'down')), 0) AS n,
-               COALESCE(SUM(x.s = 'up'), 0) AS up
-        FROM (
-            SELECT tk.ts,
-                   (SELECT r.status_after FROM check_results r
-                     WHERE r.device_id = d.id
-                       AND r.checked_at <= tk.ts
-                       AND r.checked_at > DATE_SUB(tk.ts,
-                             INTERVAL COALESCE(d.interval_seconds, %(iv)s) * %(mult)s SECOND)
-                     ORDER BY r.checked_at DESC LIMIT 1) AS s
-            FROM tk CROSS JOIN devices d
-            WHERE d.is_active = 1
-        ) x
-        GROUP BY x.ts ORDER BY x.ts"""
     with connection() as conn, conn.cursor() as cur:
         cur.execute("SELECT setting_key, setting_value FROM settings "
                     "WHERE setting_key IN ('default_interval_seconds', 'stale_multiplier')")
         s = {r["setting_key"]: r["setting_value"] for r in cur.fetchall()}
         iv = int(s.get("default_interval_seconds", 300))
         mult = int(s.get("stale_multiplier", 3))
-        cur.execute("SELECT COUNT(*) AS n FROM devices WHERE is_active = 1")
-        n_active = max(int(cur.fetchone()["n"]), 1)
-        cur.execute(sql, {"n": n_steps, "start": to_dt(start), "step": step, "iv": iv, "mult": mult})
-        rows = cur.fetchall()
 
+        cur.execute("SELECT id, interval_seconds FROM devices WHERE is_active = 1")
+        stale = {r["id"]: (r["interval_seconds"] or iv) * mult for r in cur.fetchall()}
+        n_active = max(len(stale), 1)
+        if not stale:
+            return {"window": window, "step_ms": step * 1000, "from_ms": start * 1000,
+                    "to_ms": now * 1000, "points": []}
+        lookback = max(stale.values())      # data sebelum jendela untuk "membawa maju" status terakhir
+
+        # Satu query: pemeriksaan terakhir tiap perangkat dalam tiap bucket waktu.
+        cur.execute(
+            """SELECT device_id, ts, s FROM (
+                   SELECT r.device_id,
+                          UNIX_TIMESTAMP(r.checked_at) AS ts,
+                          r.status_after AS s,
+                          ROW_NUMBER() OVER (
+                              PARTITION BY r.device_id, FLOOR(UNIX_TIMESTAMP(r.checked_at) / %s)
+                              ORDER BY r.checked_at DESC, r.id DESC) AS rn
+                   FROM check_results r
+                   JOIN devices d ON d.id = r.device_id
+                   WHERE d.is_active = 1
+                     AND r.checked_at >= %s
+                     AND r.status_after IN ('up', 'down')
+               ) t WHERE rn = 1
+               ORDER BY device_id, ts""",
+            (step, to_dt(start - lookback)))
+        obs = {}
+        for r in cur.fetchall():
+            obs.setdefault(r["device_id"], []).append((int(r["ts"]), r["s"]))
+
+    idx = {d: -1 for d in obs}
     points = []
-    for r in rows:
-        n = int(r["n"] or 0)
+    for b in range(first_b, last_b + 1):
+        bs, T = b * step, min((b + 1) * step, now)   # awal dan akhir bucket
+        n = up = 0
+        for d, lst in obs.items():
+            i = idx[d]
+            while i + 1 < len(lst) and lst[i + 1][0] <= T:
+                i += 1
+            idx[d] = i
+            # data di dalam bucket selalu dihitung; data lebih lama hanya dibawa maju jika belum basi
+            if i >= 0 and (lst[i][0] >= bs or T - lst[i][0] <= stale[d]):
+                n += 1
+                up += lst[i][1] == "up"
         if n == 0:
-            continue                      # tidak ada data pada saat itu (misalnya engine mati): dibiarkan kosong
-        up = int(r["up"] or 0)
+            continue                          # tidak ada data (mis. engine mati): dibiarkan kosong
         cov = min(n / n_active, 1.0)
-        e = int(r["ts"].replace(tzinfo=timezone.utc).timestamp())
+        e = b * step
         points.append({
             "ts": e * 1000,
             "t": datetime.fromtimestamp(e + WIB_OFFSET, tz=timezone.utc).strftime("%d/%m %H:%M"),

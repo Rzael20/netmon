@@ -5,3 +5,9 @@ logs/
 *.pyc
 *.bak-*
 __pycache__/
+
+.env
+
+.vscode/
+
+web/frontend/
